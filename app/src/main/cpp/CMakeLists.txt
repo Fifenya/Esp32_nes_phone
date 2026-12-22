@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(nes CXX)
+add_library(nes SHARED jni.cpp)
+target_include_directories(nes PRIVATE core)
+target_compile_options(nes PRIVATE -O3)
+target_link_options(nes PRIVATE "-Wl,-z,max-page-size=16384")
