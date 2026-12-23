@@ -111,7 +111,7 @@ static esp_err_t fail(httpd_req_t *r, const char *status, const char *msg)
 static esp_err_t upload_post(httpd_req_t *r)
 {
     char name[ROM_NAME_MAX], path[80];
-    if (!query_name(r, name)) return fail(r, "400 Bad Request", "Нужен файл .nes .unf .fds .sms .gg");
+    if (!query_name(r, name)) return fail(r, "400 Bad Request", "Нужен файл .nes .unf .fds .sms .gg .sg");
     size_t total = 0, used = 0;
     esp_spiffs_info("storage", &total, &used);
     // SPIFFS замедляется и ломается при заполнении под 100 %

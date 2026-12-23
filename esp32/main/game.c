@@ -118,7 +118,8 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
     lcd_render(draw_black, "Loading...");
     const char *ext = strrchr(name, '.');
     emu_system_t sys = ext && !strcasecmp(ext, ".sms") ? EMU_SMS
-                     : ext && !strcasecmp(ext, ".gg") ? EMU_GG : EMU_NES;
+                     : ext && !strcasecmp(ext, ".gg") ? EMU_GG
+                     : ext && !strcasecmp(ext, ".sg") ? EMU_SG : EMU_NES;
     const uint8_t *rom = load_rom(name, sys, &size, &map, msg, cap);
     if (!rom) return false;
     if (!emu_insert(sys, rom, size, msg, cap)) {

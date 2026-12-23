@@ -1,5 +1,5 @@
 #pragma once
-// Sega Master System / Game Gear: VDP mode 4, SN76489, мапперы Sega и Codemasters.
+// Sega Master System / Game Gear / SG-1000: VDP mode 4 и режимы TMS9918, SN76489, мапперы Sega и Codemasters.
 #include <stdint.h>
 #include <string.h>
 #include "z80.h"
@@ -55,14 +55,14 @@ struct Sms {
   uint8_t ram[8192], cart[CART_RAM];
   uint8_t vram[16384];
   uint8_t cram[64];
-  uint16_t lut[32];                    // палитра в формате дисплея
+  uint16_t lut[48];                    // 0..31 — CRAM, 32..47 — цвета TMS9918
   uint8_t reg[16];
   const uint8_t *rom = nullptr;
   uint32_t romSize = 0;
   const uint8_t *page[48];             // $0000-$BFFF окнами по 1 КБ
   uint8_t bank[3];
   uint8_t mapCtrl = 0;
-  bool gg = false, codemasters = false, sramDirty = false;
+  bool gg = false, sg = false, codemasters = false, sramDirty = false;
 
   uint16_t addr = 0;
   uint8_t code = 0, first = 0, readBuf = 0, status = 0, cramLatch = 0;
@@ -76,11 +76,11 @@ struct Sms {
     return (uint16_t)((r & 0xF8) | (g >> 5) | ((g & 0x1C) << 11) | ((b & 0xF8) << 5));
   }
 
-  void load(const uint8_t *data, uint32_t size, bool gameGear) {
+  void load(const uint8_t *data, uint32_t size, bool gameGear, bool sg1000 = false) {
     if (size % 16384 == 512) { data += 512; size -= 512; }    // заголовок копировщика
-    rom = data; romSize = size; gg = gameGear;
+    rom = data; romSize = size; gg = gameGear; sg = sg1000;
     codemasters = false;
-    if (size >= 0x8000) {
+    if (size >= 0x8000 && !sg) {
       const unsigned sum = data[0x7FE6] | data[0x7FE7] << 8, inv = data[0x7FE8] | data[0x7FE9] << 8;
       codemasters = sum && sum + inv == 0x10000;
     }
@@ -96,7 +96,11 @@ struct Sms {
     psg = Psg();
     memset(ram, 0, sizeof(ram)); memset(vram, 0, sizeof(vram)); memset(cram, 0, sizeof(cram));
     memset(lut, 0, sizeof(lut)); memset(reg, 0, sizeof(reg));
-    reg[0] = 0x36; reg[1] = 0x80; reg[2] = 0xFF; reg[5] = 0xFF; reg[6] = 0xFB; reg[10] = 0xFF;
+    if (!sg) { reg[0] = 0x36; reg[1] = 0x80; reg[2] = 0xFF; reg[5] = 0xFF; reg[6] = 0xFB; reg[10] = 0xFF; }
+    static const uint32_t tms[16] = {
+      0x000000, 0x000000, 0x21C842, 0x5EDC78, 0x5455ED, 0x7D76FC, 0xD4524D, 0x42EBF5,
+      0xFC5554, 0xFF7978, 0xD4C154, 0xE6CE80, 0x21B03B, 0xC95BBA, 0xCCCCCC, 0xFFFFFF};
+    for (int i = 0; i < 16; i++) lut[32 + i] = rgb(tms[i] >> 16, (tms[i] >> 8) & 255, tms[i] & 255);
     addr = 0; code = first = readBuf = status = cramLatch = vscroll = 0;
     lineCounter = 0xFF; ioCtrl = 0xFF; second = linePending = pauseHeld = false;
     budget = 0; mapCtrl = 0;
@@ -110,26 +114,27 @@ struct Sms {
       page[i] = rom + off % romSize;
     }
     if (!codemasters) page[0] = rom;   // первый килобайт всегда из начала ROM
-    if (mapCtrl & 0x08)
+    // на некоторых картриджах SG-1000 есть ОЗУ в $8000-$BFFF
+    if ((mapCtrl & 0x08) || (sg && romSize <= 0x8000))
       for (int i = 32; i < 48; i++) page[i] = cart + ((i - 32) % (CART_RAM / 1024)) * 1024;
   }
 
   // ---- шина Z80 ----
   uint8_t rd(uint16_t a) {
-    if (a >= 0xC000) return ram[a & 0x1FFF];
+    if (a >= 0xC000) return ram[a & (sg ? 0x3FF : 0x1FFF)];
     return page[a >> 10][a & 0x3FF];
   }
   void wr(uint16_t a, uint8_t v) {
     if (a >= 0xC000) {
-      ram[a & 0x1FFF] = v;
-      if (a >= 0xFFFC && !codemasters) {
+      ram[a & (sg ? 0x3FF : 0x1FFF)] = v;
+      if (a >= 0xFFFC && !codemasters && !sg) {
         if (a == 0xFFFC) mapCtrl = v; else bank[a - 0xFFFD] = v;
         updateMap();
       }
     } else if (codemasters && (a == 0x0000 || a == 0x4000 || a == 0x8000)) {
       bank[a >> 14] = v;
       updateMap();
-    } else if (a >= 0x8000 && (mapCtrl & 0x08)) {
+    } else if (a >= 0x8000 && ((mapCtrl & 0x08) || (sg && romSize <= 0x8000))) {
       uint8_t &cell = cart[(a - 0x8000) % CART_RAM];
       if (cell != v) { cell = v; sramDirty = true; }
     }
@@ -176,7 +181,7 @@ struct Sms {
   void vdpData(uint8_t v) {
     second = false;
     readBuf = v;
-    if (code == 3) {
+    if (code == 3 && !sg) {
       if (!gg) {
         const int i = addr & 31;
         cram[i] = v;
@@ -209,8 +214,74 @@ struct Sms {
            (((p >> (bit + 24)) & 1) << 3);
   }
 
+  // Режимы TMS9918 (SG-1000 и редкие игры Master System)
+  void renderTms(int y, uint8_t *px) {
+    const uint8_t back = reg[7] & 15;
+    if (!(reg[1] & 0x40)) { memset(px, 32 + back, 256); return; }
+    const int nt = (reg[2] & 0x0F) << 10;
+    const int row = y >> 3;
+    const bool text = reg[1] & 0x10, multi = reg[1] & 0x08, g2 = reg[0] & 0x02;
+    auto colour = [back](int c) { return (uint8_t)(32 + (c ? c : back)); };
+
+    if (text) {                                        // 40 символов по 6 точек
+      memset(px, 32 + back, 256);
+      const int pg = (reg[4] & 7) << 11;
+      for (int col = 0; col < 40; col++) {
+        const uint8_t bits = vram[pg + vram[(nt + row * 40 + col) & 0x3FFF] * 8 + (y & 7)];
+        for (int k = 0; k < 6; k++) px[8 + col * 6 + k] = colour((bits & (0x80 >> k)) ? reg[7] >> 4 : back);
+      }
+      return;                                          // спрайтов в этом режиме нет
+    }
+    for (int col = 0; col < 32; col++) {
+      const int ch = vram[(nt + row * 32 + col) & 0x3FFF];
+      uint8_t bits, col2;
+      if (multi) {
+        bits = 0xF0;
+        col2 = vram[((reg[4] & 7) << 11) + ch * 8 + ((y >> 2) & 7)];
+      } else if (g2) {
+        const int idx = (y >> 6) * 256 + ch;
+        bits = vram[(((reg[4] & 4) << 11) + (idx & (((reg[4] & 3) << 8) | 0xFF)) * 8 + (y & 7)) & 0x3FFF];
+        col2 = vram[(((reg[3] & 0x80) << 6) + (idx & (((reg[3] & 0x7F) << 3) | 7)) * 8 + (y & 7)) & 0x3FFF];
+      } else {
+        bits = vram[((reg[4] & 7) << 11) + ch * 8 + (y & 7)];
+        col2 = vram[((reg[3] << 6) + (ch >> 3)) & 0x3FFF];
+      }
+      const uint8_t fg = colour(col2 >> 4), bg = colour(col2 & 15);
+      for (int k = 0; k < 8; k++) px[col * 8 + k] = (bits & (0x80 >> k)) ? fg : bg;
+    }
+
+    const int sat = (reg[5] & 0x7F) << 7, patterns = (reg[6] & 7) << 11;
+    const int size = (reg[1] & 0x02) ? 16 : 8, zoom = reg[1] & 1;
+    uint32_t taken[8] = {0}, shown[8] = {0};
+    int count = 0;
+    for (int i = 0; i < 32; i++) {
+      const uint8_t *s = vram + sat + i * 4;
+      if (s[0] == 0xD0) break;
+      const int top = (s[0] > 0xD0 ? s[0] - 256 : s[0]) + 1;
+      if (y < top || y >= top + (size << zoom)) continue;
+      if (++count > 4) {
+        if (!(status & 0x40)) status = (status & 0xA0) | 0x40 | i;
+        break;
+      }
+      const int line_ = (y - top) >> zoom;
+      const int name = size == 16 ? s[2] & ~3 : s[2];
+      unsigned bits = vram[(patterns + name * 8 + line_) & 0x3FFF] << 8;
+      if (size == 16) bits |= vram[(patterns + name * 8 + line_ + 16) & 0x3FFF];
+      const int x0 = s[1] - ((s[3] & 0x80) ? 32 : 0), c = s[3] & 15;
+      for (int k = 0; k < (size << zoom); k++) {
+        const int x = x0 + k;
+        if (x < 0 || x > 255 || !(bits & (0x8000 >> (k >> zoom)))) continue;
+        const uint32_t m = 1u << (x & 31);
+        if (taken[x >> 5] & m) status |= 0x20;
+        taken[x >> 5] |= m;
+        if (c && !(shown[x >> 5] & m)) { px[x] = 32 + c; shown[x >> 5] |= m; }
+      }
+    }
+  }
+
   // Индексы строки y в px[0..255]; 0x40 — тайл поверх спрайтов
   void renderLine(int y, uint8_t *px, bool draw) {
+    if (sg || (!gg && !(reg[0] & 0x04))) { renderTms(y, px); return; }
     uint8_t buf[8 + 256 + 8];
     memset(buf, 0, sizeof(buf));
     uint8_t *bg = buf + 8;
@@ -314,7 +385,7 @@ struct Sms {
 
       budget += 228;
       while (budget > 0) {
-        if (((status & 0x80) && (reg[1] & 0x20)) || (linePending && (reg[0] & 0x10))) {
+        if (((status & 0x80) && (reg[1] & 0x20)) || (!sg && linePending && (reg[0] & 0x10))) {
           if (cpu.irq()) budget -= 13;
         }
         budget -= cpu.step();

@@ -74,6 +74,12 @@ void lcd_blit(int x, int y, int w, int h, const uint16_t *px)
     async_busy = true;
 }
 
+void lcd_set_bgr(bool bgr)
+{
+    lcd_wait();
+    cmd(0x36, (const uint8_t[]){(uint8_t)(LCD_MADCTL | (bgr ? 0x08 : 0))}, 1);
+}
+
 void lcd_init(void)
 {
     gpio_config_t io = {

@@ -4,7 +4,7 @@
 
 #define UI_MAX_GAMES 128
 #define UI_ROWS 12
-#define UI_EXTRA 2   // пункты после игр: тест цветов, динамик
+#define UI_EXTRA 3   // пункты после игр: тест цветов, динамик, порядок цветов
 
 typedef enum { UI_LIST, UI_INFO, UI_COLORS } ui_screen_t;
 
@@ -15,6 +15,7 @@ typedef struct {
     rom_info_t info;
     char message[48];   // почему игра не запустилась
     bool speaker;       // звук на GPIO26
+    bool bgr;           // порядок цветов панели
 } ui_t;
 
 // pressed — только что нажатые кнопки. true — выбрана игра под курсором

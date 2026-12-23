@@ -63,6 +63,28 @@ static void sega(char *msg, size_t cap)
     emu_close();
 }
 
+static void sg1000(char *msg, size_t cap)
+{
+    static uint8_t rom[8192];
+    rom[0] = 0x76;                                         // HALT: видеопамять заполняем сами
+    assert(emu_insert(EMU_SG, rom, sizeof(rom), msg, cap));
+    int w, h;
+    emu_video(&w, &h);
+    assert(w == 256 && h == 192);
+    sms->reg[0] = 0x02; sms->reg[1] = 0xC0; sms->reg[2] = 0x0E;   // Graphics II
+    sms->reg[3] = 0xFF; sms->reg[4] = 0x03; sms->reg[5] = 0x76; sms->reg[6] = 0x03; sms->reg[7] = 0x01;
+    for (int i = 0; i < 8; i++) { sms->vram[i] = 0xF0; sms->vram[0x2000 + i] = 0x84; }  // красный на синем
+    for (int i = 0; i < 8; i++) sms->vram[0x1800 + i] = 0xFF;
+    const uint8_t sprite[] = {7, 16, 0, 0x0F, 0xD0};      // белый, строки 8..15
+    memcpy(sms->vram + 0x3B00, sprite, sizeof(sprite));
+    emu_frame(0, line, done, nullptr);
+    assert(screen[0] == sms->lut[32 + 8] && screen[4] == sms->lut[32 + 4]);
+    assert(screen[8 * 256 + 16] == sms->lut[32 + 15]);
+    sms->wr(0xC000, 7); assert(sms->rd(0xC400) == 7);      // 1 КБ ОЗУ зеркалируется
+    sms->wr(0x8000, 9); assert(sms->rd(0x8000) == 9);
+    emu_close();
+}
+
 int main()
 {
     static uint8_t img[16 + 32768 + 8192];
@@ -113,5 +135,6 @@ int main()
     insert(180); nes.write(0x8000, 2); assert(nesPrgMap[2] == big + 2 * 16384);
     insert(206); nes.write(0x8000, 7); nes.write(0x8001, 5); assert(nesPrgMap[1] == big + 5 * 8192);
     sega(msg, sizeof(msg));
+    sg1000(msg, sizeof(msg));
     puts("OK");
 }

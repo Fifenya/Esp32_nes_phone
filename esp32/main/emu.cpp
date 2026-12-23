@@ -56,7 +56,7 @@ bool emu_insert(emu_system_t sys, const uint8_t *image, size_t size, char *msg, 
     if (sys != EMU_NES) {
         sms = new (std::nothrow) Sms();
         if (!sms) { snprintf(msg, cap, "Not enough memory"); return false; }
-        sms->load(image, (uint32_t)size, sys == EMU_GG);
+        sms->load(image, (uint32_t)size, sys == EMU_GG, sys == EMU_SG);
         return true;
     }
     NesRom r;
@@ -74,7 +74,7 @@ bool emu_insert(emu_system_t sys, const uint8_t *image, size_t size, char *msg, 
 void emu_video(int *width, int *height)
 {
     *width = current == EMU_GG ? 240 : 256;
-    *height = current == EMU_NES ? 240 : current == EMU_SMS ? 192 : 216;
+    *height = current == EMU_NES ? 240 : current == EMU_GG ? 216 : 192;
 }
 
 void emu_frame(uint8_t pad, uint16_t *(*line)(int y), void (*done)(int y), uint8_t *audio)

@@ -45,17 +45,19 @@ static void scan_games(void)
     ui_clamp(&ui);
 }
 
-// настройка динамика переживает выключение
-static void speaker_setting(bool save)
+// настройки переживают выключение
+static void settings(bool save)
 {
     nvs_handle_t h;
     if (nvs_open("console", NVS_READWRITE, &h) != ESP_OK) return;
-    uint8_t v = ui.speaker;
+    uint8_t speaker = ui.speaker, bgr = ui.bgr;
     if (save) {
-        nvs_set_u8(h, "speaker", v);
+        nvs_set_u8(h, "speaker", speaker);
+        nvs_set_u8(h, "bgr", bgr);
         nvs_commit(h);
-    } else if (nvs_get_u8(h, "speaker", &v) == ESP_OK) {
-        ui.speaker = v;
+    } else {
+        if (nvs_get_u8(h, "speaker", &speaker) == ESP_OK) ui.speaker = speaker;
+        if (nvs_get_u8(h, "bgr", &bgr) == ESP_OK) ui.bgr = bgr;
     }
     nvs_close(h);
 }
@@ -82,7 +84,7 @@ static void open_game(void)
     ui.message[0] = 0;
     const char *f = ui.info.format;
     if (!strncmp(f, "INES", 4) || !strncmp(f, "NES", 3) ||
-        !strcmp(f, "MASTER SYSTEM") || !strcmp(f, "GAME GEAR")) {
+        !strcmp(f, "MASTER SYSTEM") || !strcmp(f, "SG-1000") || !strcmp(f, "GAME GEAR")) {
         if (game_run(ui.games[ui.cursor], ui.speaker, ui.message, sizeof(ui.message))) return;
     } else {
         snprintf(ui.message, sizeof(ui.message), "This format is not supported yet");
@@ -98,10 +100,11 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
-    speaker_setting(false);
+    settings(false);
     speaker_init();
 
     lcd_init();
+    lcd_set_bgr(ui.bgr);
     lcd_render(draw_boot, "STARTING...");   // первый запуск форматирует память
     esp_vfs_spiffs_conf_t fs = {
         .base_path = STORAGE, .partition_label = "storage",
@@ -131,12 +134,13 @@ void app_main(void)
         } else repeat = 0;
         prev = now;
         if (pressed) {
-            bool speaker = ui.speaker;
+            bool speaker = ui.speaker, bgr = ui.bgr;
             if (ui_input(&ui, pressed)) {
                 open_game();
                 prev = 0;
             }
-            if (speaker != ui.speaker) speaker_setting(true);
+            if (bgr != ui.bgr) lcd_set_bgr(ui.bgr);
+            if (speaker != ui.speaker || bgr != ui.bgr) settings(true);
             dirty = true;
         }
         if (dirty) {

@@ -12,7 +12,7 @@ typedef struct {
     unsigned size;
 } rom_info_t;
 
-// Расширение .nes .unf .fds .sms .gg
+// Расширение .nes .unf .fds .sms .gg .sg
 bool rom_supported_name(const char *name);
 // Безопасное имя файла: только ASCII, без путей. false — расширение не подходит
 bool rom_clean_name(const char *in, char out[ROM_NAME_MAX]);

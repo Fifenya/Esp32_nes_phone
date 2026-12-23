@@ -11,7 +11,7 @@ extern "C" {
 #define EMU_SRAM_SIZE 8192
 #define EMU_AUDIO_SAMPLES 367   // за кадр: ~22050 Гц, 8 бит, моно
 
-typedef enum { EMU_NES, EMU_SMS, EMU_GG } emu_system_t;
+typedef enum { EMU_NES, EMU_SMS, EMU_GG, EMU_SG } emu_system_t;
 
 // Проверка заголовка и длины файла; msg — причина отказа
 bool emu_check(emu_system_t sys, const uint8_t header[16], size_t size, char *msg, size_t cap);
