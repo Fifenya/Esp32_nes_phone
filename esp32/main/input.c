@@ -1,0 +1,21 @@
+#include "input.h"
+#include <stdatomic.h>
+#include "esp_timer.h"
+
+static atomic_uint held, latched, stamp_ms;
+
+static unsigned now_ms(void) { return (unsigned)(esp_timer_get_time() / 1000); }
+
+void input_set(uint8_t state)
+{
+    atomic_store(&held, state);
+    atomic_fetch_or(&latched, state);   // короткое касание не потеряется
+    atomic_store(&stamp_ms, now_ms());
+}
+
+uint8_t input_get(void)
+{
+    // пульт пропал (Wi-Fi, заблокированный телефон) — отпускаем кнопки
+    if (now_ms() - atomic_load(&stamp_ms) > 1000) atomic_store(&held, 0);
+    return (uint8_t)(atomic_load(&held) | atomic_exchange(&latched, 0));
+}

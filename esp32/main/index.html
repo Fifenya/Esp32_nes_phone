@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>SUP ESP32</title>
+<style>
+body{margin:0;background:#101030;color:#fff;font-family:sans-serif;text-align:center;user-select:none;-webkit-user-select:none}
+#pad{touch-action:none;display:flex;justify-content:space-between;align-items:center;max-width:640px;margin:auto;padding:10px}
+.b{background:#c82028;border-radius:12px;display:flex;align-items:center;justify-content:center;font-weight:bold}
+#dpad{display:grid;grid-template:repeat(3,48px)/repeat(3,48px)}
+#dpad .b{background:#444}
+#ab{display:flex;gap:12px}#ab .b{width:64px;height:64px;border-radius:50%}
+#mid{display:flex;justify-content:center;gap:16px;touch-action:none}#mid .b{width:90px;height:34px;background:#666}
+.on{filter:brightness(1.8)}
+ul{list-style:none;padding:0}li{margin:6px}button{margin-left:8px}
+</style>
+</head>
+<body>
+<h3>SUP ESP32 <small id="st">…</small></h3>
+<div id="ctl">
+<div id="pad">
+ <div id="dpad">
+  <span></span><div class="b" data-b="16">▲</div><span></span>
+  <div class="b" data-b="64">◀</div><span></span><div class="b" data-b="128">▶</div>
+  <span></span><div class="b" data-b="32">▼</div><span></span>
+ </div>
+ <div id="ab"><div class="b" data-b="2">B</div><div class="b" data-b="1">A</div></div>
+</div>
+<div id="mid"><div class="b" data-b="4">SELECT</div><div class="b" data-b="8">START</div></div>
+</div>
+<hr>
+<p>Загрузить ROM (.nes .unf .fds .sms .gg)</p>
+<input type="file" id="file" multiple>
+<p id="msg"></p>
+<ul id="list"></ul>
+<script>
+const $=id=>document.getElementById(id);
+let ws,state=0;
+const touches=new Map(),keys=new Set();
+function connect(){
+  ws=new WebSocket('ws://'+location.host+'/ws');
+  ws.onopen=()=>$('st').textContent='● на связи';
+  ws.onclose=()=>{$('st').textContent='○ нет связи';setTimeout(connect,1000)};
+}
+function send(){if(ws.readyState===1)ws.send(new Uint8Array([state]))}
+function update(){
+  let s=0;for(const b of touches.values())s|=b;for(const b of keys)s|=b;
+  document.querySelectorAll('[data-b]').forEach(e=>e.classList.toggle('on',!!(s&e.dataset.b)));
+  if(s!==state){state=s;send()}
+}
+function bit(e){const el=document.elementFromPoint(e.clientX,e.clientY);return el&&el.dataset.b?+el.dataset.b:0}
+const ctl=$('ctl');
+ctl.addEventListener('pointerdown',e=>{e.preventDefault();e.target.releasePointerCapture(e.pointerId);touches.set(e.pointerId,bit(e));update()});
+addEventListener('pointermove',e=>{if(touches.has(e.pointerId)){touches.set(e.pointerId,bit(e));update()}});
+for(const t of['pointerup','pointercancel'])addEventListener(t,e=>{touches.delete(e.pointerId);update()});
+ctl.addEventListener('contextmenu',e=>e.preventDefault());
+const map={ArrowUp:16,ArrowDown:32,ArrowLeft:64,ArrowRight:128,KeyX:1,KeyZ:2,Enter:8,ShiftRight:4};
+addEventListener('keydown',e=>{if(map[e.code]){e.preventDefault();keys.add(map[e.code]);update()}});
+addEventListener('keyup',e=>{if(map[e.code]){keys.delete(map[e.code]);update()}});
+addEventListener('blur',()=>{keys.clear();touches.clear();update()});
+setInterval(()=>{if(state)send()},200);
+
+async function refresh(){
+  const t=await(await fetch('/list')).text();
+  $('list').textContent='';
+  for(const n of t.split('\n').filter(Boolean).sort()){
+    const li=document.createElement('li'),b=document.createElement('button');
+    li.textContent=n;b.textContent='удалить';
+    b.onclick=async()=>{if(confirm('Удалить '+n+'?')){await fetch('/delete?name='+encodeURIComponent(n),{method:'POST'});refresh()}};
+    li.appendChild(b);$('list').appendChild(li);
+  }
+}
+$('file').onchange=async e=>{
+  const errors=[];
+  for(const f of e.target.files){
+    $('msg').textContent='Загрузка '+f.name+'…';
+    try{
+      const r=await fetch('/upload?name='+encodeURIComponent(f.name),{method:'POST',body:f});
+      if(!r.ok)errors.push(f.name+': '+await r.text());
+    }catch(_){errors.push(f.name+': нет связи')}
+  }
+  $('msg').textContent=errors.join('; ')||'Готово';
+  e.target.value='';refresh();
+};
+connect();refresh();
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "esp_spiffs.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "input.h"
+#include "lcd.h"
+#include "nvs_flash.h"
+#include "ui.h"
+#include "web.h"
+
+static ui_t ui;
+
+static void draw_ui(const void *ctx, canvas_t *c) { ui_draw(ctx, c); }
+
+static void draw_boot(const void *ctx, canvas_t *c)
+{
+    gfx_fill(c, 0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
+    gfx_text(c, 76, 90, "SUP ESP32", RGB(255, 216, 0), 3, 9);
+    gfx_text(c, 58, 140, ctx, RGB(255, 255, 255), 2, 24);
+}
+
+static int by_name(const void *a, const void *b) { return strcasecmp(a, b); }
+
+static void scan_games(void)
+{
+    ui.count = 0;
+    DIR *d = opendir(STORAGE);
+    if (d) {
+        struct dirent *e;
+        while (ui.count < UI_MAX_GAMES && (e = readdir(d)))
+            if (rom_supported_name(e->d_name) && strlen(e->d_name) < ROM_NAME_MAX)
+                strcpy(ui.games[ui.count++], e->d_name);
+        closedir(d);
+    }
+    qsort(ui.games, ui.count, ROM_NAME_MAX, by_name);
+    ui.screen = UI_LIST;
+    ui_clamp(&ui);
+}
+
+static void load_info(void)
+{
+    char path[80];
+    uint8_t head[16];
+    size_t len = 0;
+    struct stat st = {0};
+    snprintf(path, sizeof(path), STORAGE "/%s", ui.games[ui.cursor]);
+    stat(path, &st);
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        len = fread(head, 1, sizeof(head), f);
+        fclose(f);
+    }
+    rom_parse(ui.games[ui.cursor], head, len, (unsigned)st.st_size, &ui.info);
+}
+
+void app_main(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+
+    lcd_init();
+    lcd_render(draw_boot, "STARTING...");   // первый запуск форматирует память
+    esp_vfs_spiffs_conf_t fs = {
+        .base_path = STORAGE, .partition_label = "storage",
+        .max_files = 4, .format_if_mount_failed = true,
+    };
+    ESP_ERROR_CHECK(esp_vfs_spiffs_register(&fs));
+    web_start();
+
+    uint8_t prev = 0;
+    int repeat = 0;
+    bool dirty = true;
+    for (;;) {
+        if (atomic_exchange(&web_files_changed, false)) {
+            scan_games();
+            dirty = true;
+        }
+        uint8_t now = input_get();
+        uint8_t pressed = now & ~prev;
+        // автоповтор прокрутки при удержании
+        if (now == prev && (now & (BTN_UP | BTN_DOWN))) {
+            if (++repeat > 20 && repeat % 5 == 0) pressed = now & (BTN_UP | BTN_DOWN);
+        } else repeat = 0;
+        prev = now;
+        if (pressed) {
+            if (ui_input(&ui, pressed)) load_info();
+            dirty = true;
+        }
+        if (dirty) {
+            lcd_render(draw_ui, &ui);
+            dirty = false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
