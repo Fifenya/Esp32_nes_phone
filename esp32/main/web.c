@@ -18,6 +18,45 @@ atomic_bool web_files_changed = true;
 
 extern const char index_start[] asm("_binary_index_html_start");
 
+static httpd_handle_t server;
+static atomic_int audio_fd = -1;
+
+#define AUDIO_SLOTS 4
+#define AUDIO_MAX 1200
+static struct audio_slot {
+    atomic_bool busy;
+    size_t len;
+    uint8_t data[AUDIO_MAX];
+} slots[AUDIO_SLOTS];
+
+bool web_audio_wanted(void) { return atomic_load(&audio_fd) >= 0; }
+
+// выполняется в задаче HTTP-сервера
+static void audio_work(void *arg)
+{
+    struct audio_slot *s = arg;
+    int fd = atomic_load(&audio_fd);
+    if (fd >= 0) {
+        httpd_ws_frame_t f = {.type = HTTPD_WS_TYPE_BINARY, .payload = s->data, .len = s->len};
+        if (httpd_ws_get_fd_info(server, fd) != HTTPD_WS_CLIENT_WEBSOCKET ||
+            httpd_ws_send_frame_async(server, fd, &f) != ESP_OK)
+            atomic_compare_exchange_strong(&audio_fd, &fd, -1);
+    }
+    atomic_store(&s->busy, false);
+}
+
+void web_audio_send(const uint8_t *pcm, size_t len)
+{
+    static int next;
+    struct audio_slot *s = &slots[next];
+    if (len > AUDIO_MAX || atomic_load(&s->busy)) return;
+    memcpy(s->data, pcm, len);
+    s->len = len;
+    atomic_store(&s->busy, true);
+    if (httpd_queue_work(server, audio_work, s) != ESP_OK) atomic_store(&s->busy, false);
+    else next = (next + 1) % AUDIO_SLOTS;
+}
+
 static esp_err_t index_get(httpd_req_t *r)
 {
     httpd_resp_set_type(r, "text/html; charset=utf-8");
@@ -27,11 +66,20 @@ static esp_err_t index_get(httpd_req_t *r)
 static esp_err_t ws_handler(httpd_req_t *r)
 {
     if (r->method == HTTP_GET) return ESP_OK;   // рукопожатие
-    uint8_t b = 0;
-    httpd_ws_frame_t f = {.payload = &b};
-    esp_err_t err = httpd_ws_recv_frame(r, &f, 1);
+    // 1 байт — кнопки; 2 байта {0xC0, команда} — управление
+    uint8_t b[2] = {0};
+    httpd_ws_frame_t f = {.payload = b};
+    esp_err_t err = httpd_ws_recv_frame(r, &f, sizeof(b));
     if (err != ESP_OK) return err;
-    if (f.type == HTTPD_WS_TYPE_BINARY && f.len == 1) input_set(b);
+    if (f.type != HTTPD_WS_TYPE_BINARY) return ESP_OK;
+    if (f.len == 1) input_set(b[0]);
+    else if (f.len == 2 && b[0] == 0xC0) {
+        int fd = httpd_req_to_sockfd(r);
+        if (b[1] == 1) input_send_command(CMD_RESET);
+        else if (b[1] == 2) input_send_command(CMD_MENU);
+        else if (b[1] == 3) atomic_store(&audio_fd, fd);
+        else if (b[1] == 4) atomic_compare_exchange_strong(&audio_fd, &fd, -1);
+    }
     return ESP_OK;
 }
 
@@ -146,8 +194,8 @@ void web_start(void)
     cfg.stack_size = 8192;
     cfg.core_id = 0;             // ядро 1 остаётся эмулятору
     cfg.lru_purge_enable = true;
-    httpd_handle_t srv;
-    ESP_ERROR_CHECK(httpd_start(&srv, &cfg));
+    cfg.send_wait_timeout = 2;
+    ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     const httpd_uri_t routes[] = {
         {.uri = "/", .method = HTTP_GET, .handler = index_get},
         {.uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true},
@@ -156,5 +204,5 @@ void web_start(void)
         {.uri = "/delete", .method = HTTP_POST, .handler = delete_post},
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++)
-        ESP_ERROR_CHECK(httpd_register_uri_handler(srv, &routes[i]));
+        ESP_ERROR_CHECK(httpd_register_uri_handler(server, &routes[i]));
 }

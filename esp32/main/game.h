@@ -4,4 +4,4 @@
 
 // Запускает ROM и возвращается после выхода из игры.
 // false — запустить не удалось, причина в msg.
-bool game_run(const char *name, bool fast_spi, char *msg, size_t cap);
+bool game_run(const char *name, char *msg, size_t cap);

@@ -19,6 +19,8 @@
 #define LEFT ((SCREEN_W - 256) / 2)
 #define FRAME_US 16639               // 60,1 кадра в секунду (NTSC)
 
+#define AUDIO_FRAMES 3               // отправка порциями по ~50 мс
+
 static uint16_t *strips[2];
 static int cur;
 
@@ -106,7 +108,7 @@ static void save_path(const char *name, char *out, size_t cap)
     snprintf(out, cap, STORAGE "/%s.sav", name);
 }
 
-bool game_run(const char *name, bool fast_spi, char *msg, size_t cap)
+bool game_run(const char *name, char *msg, size_t cap)
 {
     size_t size = 0;
     esp_partition_mmap_handle_t map;
@@ -137,26 +139,39 @@ bool game_run(const char *name, bool fast_spi, char *msg, size_t cap)
     while (input_get() & (BTN_A | BTN_START)) vTaskDelay(pdMS_TO_TICKS(10));
 
     int64_t next = esp_timer_get_time(), second = next;
-    int exit_hold = 0, frames = 0, drawn = 0, skipped = 0;
+    int exit_hold = 0, frames = 0, drawn = 0, skipped = 0, sound_frames = 0;
+    static uint8_t sound[EMU_AUDIO_SAMPLES * AUDIO_FRAMES];
+    input_command();                  // команды, нажатые до запуска, не нужны
     for (;;) {
         uint8_t pad = input_get();
         if ((pad & (BTN_SELECT | BTN_START)) == (BTN_SELECT | BTN_START)) {
             if (++exit_hold >= 60) break;
         } else exit_hold = 0;
+        int cmd = input_command();
+        if (cmd == CMD_MENU) break;
+        if (cmd == CMD_RESET) emu_reset();
 
-        // На 40 МГц кадр идёт по SPI ~25 мс: рисуем не чаще чем через один.
+        uint8_t *audio = NULL;
+        if (web_audio_wanted()) audio = sound + sound_frames * EMU_AUDIO_SAMPLES;
+        else sound_frames = 0;
+
+        // Кадр идёт по SPI ~25 мс: рисуем не чаще чем через один.
         // Отстаём — пропускаем отрисовку, но не больше трёх кадров подряд.
         bool late = esp_timer_get_time() > next + FRAME_US;
-        bool draw = skipped >= (fast_spi ? 0 : 1) && (!late || skipped >= 3);
+        bool draw = skipped >= 1 && (!late || skipped >= 3);
         if (draw) {
-            emu_frame(pad, line_buf, line_done);
+            emu_frame(pad, line_buf, line_done, audio);
             drawn++;
             skipped = 0;
         } else {
-            emu_frame(pad, NULL, NULL);
+            emu_frame(pad, NULL, NULL, audio);
             skipped++;
         }
         frames++;
+        if (audio && ++sound_frames == AUDIO_FRAMES) {
+            web_audio_send(sound, sizeof(sound));
+            sound_frames = 0;
+        }
 
         int64_t now = esp_timer_get_time();
         if (now - second >= 1000000) {

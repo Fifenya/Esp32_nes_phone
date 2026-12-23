@@ -31,11 +31,21 @@ int main()
     char msg[48];
     assert(!emu_check(img, 100, msg, sizeof(msg)));
     assert(emu_insert(img, sizeof(img), msg, sizeof(msg)));
-    for (int i = 0; i < 120; i++) emu_frame(1 /* BTN_A */, i & 1 ? line : nullptr, done);
+    for (int i = 0; i < 120; i++) emu_frame(1 /* BTN_A */, i & 1 ? line : nullptr, done, nullptr);
     assert(nes.ram[0] >= 115 && nes.ram[0] <= 119);
     assert((nes.ram[1] & 1) == 1);
     assert(lines == 60 * 240);
     assert(screen[0] == kPalette[0x16] && screen[4] == kPalette[0x01]);
+
+    // звук: включаем pulse 1 и ждём меняющийся сигнал
+    uint8_t pcm[EMU_AUDIO_SAMPLES];
+    nes.write(0x4015, 1); nes.write(0x4000, 0xBF); nes.write(0x4002, 0xFD); nes.write(0x4003, 0x08);
+    emu_frame(0, nullptr, done, pcm);
+    int lo = 255, hi = 0;
+    for (uint8_t v : pcm) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    assert(lo == 128 && hi > 140);
+    emu_reset();
+    assert(nes.ram[0] == 0);
 
     static uint8_t big[131072], ch[16384];
     NesRom r; r.prgBytes = sizeof(big); r.chrBytes = sizeof(ch);

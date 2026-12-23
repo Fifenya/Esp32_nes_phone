@@ -47,12 +47,8 @@ static void cmd(uint8_t c, const uint8_t *data, size_t len)
     }
 }
 
-void lcd_set_speed(int hz)
+static void add_display(int hz)
 {
-    if (spi) {
-        lcd_wait();
-        ESP_ERROR_CHECK(spi_bus_remove_device(spi));
-    }
     spi_device_interface_config_t dev = {
         .clock_speed_hz = hz, .mode = 0, .spics_io_num = PIN_LCD_CS,
         .queue_size = 1, .pre_cb = set_dc,
@@ -93,7 +89,7 @@ void lcd_init(void)
         .max_transfer_sz = SCREEN_W * STRIP * 2,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO));
-    lcd_set_speed(LCD_SPI_HZ);
+    add_display(LCD_SPI_HZ);
     strip = heap_caps_malloc(SCREEN_W * STRIP * 2, MALLOC_CAP_DMA);
     assert(strip);
 

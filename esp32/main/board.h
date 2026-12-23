@@ -8,10 +8,11 @@
 #define PIN_LCD_MISO  19
 #define PIN_LCD_LED   21
 
-#define LCD_SPI_HZ    (40 * 1000 * 1000)  // можно пробовать 80 МГц
+#define LCD_SPI_HZ    (40 * 1000 * 1000)  // на 80 МГц этот дисплей рвёт картинку
 // Ориентация и порядок цветов: 0x28 обычная, 0xE8 повёрнутая на 180°.
 // Если красный и синий перепутаны — уберите бит 0x08.
 #define LCD_MADCTL    0x28
 
-#define WIFI_SSID     "SUP-ESP32"
+#define CONSOLE_NAME  "FIFENYA"   // название на экране и в Wi-Fi (до 9 символов)
+#define WIFI_SSID     CONSOLE_NAME
 #define WIFI_PASS     "12345678"

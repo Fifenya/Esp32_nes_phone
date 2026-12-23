@@ -4,6 +4,11 @@
 
 static atomic_uint held, latched, stamp_ms;
 
+static atomic_int command;
+
+void input_send_command(int cmd) { atomic_store(&command, cmd); }
+int input_command(void) { return atomic_exchange(&command, CMD_NONE); }
+
 static unsigned now_ms(void) { return (unsigned)(esp_timer_get_time() / 1000); }
 
 void input_set(uint8_t state)

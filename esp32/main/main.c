@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include "board.h"
 #include "esp_spiffs.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "game.h"
@@ -21,7 +22,7 @@ static void draw_ui(const void *ctx, canvas_t *c) { ui_draw(ctx, c); }
 static void draw_boot(const void *ctx, canvas_t *c)
 {
     gfx_fill(c, 0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
-    gfx_text(c, 76, 90, "SUP ESP32", RGB(255, 216, 0), 3, 9);
+    gfx_text(c, (SCREEN_W - 18 * (int)strlen(CONSOLE_NAME)) / 2, 90, CONSOLE_NAME, RGB(255, 216, 0), 3, 9);
     gfx_text(c, 58, 140, ctx, RGB(255, 255, 255), 2, 24);
 }
 
@@ -64,7 +65,7 @@ static void open_game(void)
     load_info();
     ui.message[0] = 0;
     if (!strncmp(ui.info.format, "INES", 4) || !strncmp(ui.info.format, "NES", 3)) {
-        if (game_run(ui.games[ui.cursor], ui.fast_spi, ui.message, sizeof(ui.message))) return;
+        if (game_run(ui.games[ui.cursor], ui.message, sizeof(ui.message))) return;
     } else {
         snprintf(ui.message, sizeof(ui.message), "This format is not supported yet");
     }
@@ -97,6 +98,11 @@ void app_main(void)
             scan_games();
             dirty = true;
         }
+        switch (input_command()) {
+        case CMD_RESET: esp_restart();          // в меню «сброс» перезагружает приставку
+        case CMD_MENU: ui.screen = UI_LIST; dirty = true; break;
+        default: break;
+        }
         uint8_t now = input_get();
         uint8_t pressed = now & ~prev;
         // автоповтор прокрутки при удержании
@@ -105,12 +111,10 @@ void app_main(void)
         } else repeat = 0;
         prev = now;
         if (pressed) {
-            bool fast = ui.fast_spi;
             if (ui_input(&ui, pressed)) {
                 open_game();
                 prev = 0;
             }
-            if (fast != ui.fast_spi) lcd_set_speed(ui.fast_spi ? 80 * 1000 * 1000 : LCD_SPI_HZ);
             dirty = true;
         }
         if (dirty) {

@@ -37,7 +37,6 @@ bool ui_input(ui_t *u, uint8_t pressed)
     ui_clamp(u);
     if (pressed & (BTN_A | BTN_START)) {
         if (u->cursor == u->count) u->screen = UI_COLORS;
-        else if (u->cursor == u->count + 1) u->fast_spi = !u->fast_spi;
         else return true;
     }
     return false;
@@ -57,7 +56,6 @@ static void draw_list(const ui_t *u, canvas_t *c)
         gfx_label(c, 24, y, num, sel ? YELLOW : CYAN, 4);
         char name[ROM_NAME_MAX];
         if (i == u->count) snprintf(name, sizeof(name), "COLOR TEST");
-        else if (i > u->count) snprintf(name, sizeof(name), "SCREEN SPI: %d MHZ", u->fast_spi ? 80 : 40);
         else {
             snprintf(name, sizeof(name), "%s", u->games[i]);
             char *dot = strrchr(name, '.');
@@ -103,7 +101,7 @@ void ui_draw(const ui_t *u, canvas_t *c)
 {
     gfx_fill(c, 0, 0, SCREEN_W, SCREEN_H, BG);
     gfx_fill(c, 0, 0, SCREEN_W, 32, BAR);
-    gfx_text(c, 52, 6, "SUP ESP32", WHITE, 3, 9);
+    gfx_text(c, (SCREEN_W - 18 * (int)strlen(CONSOLE_NAME)) / 2, 6, CONSOLE_NAME, WHITE, 3, 9);
     char s[24];
     snprintf(s, sizeof(s), "%d IN 1", u->count);
     gfx_text(c, 232, 12, s, YELLOW, 1, 12);

@@ -47,13 +47,15 @@ bool emu_insert(const uint8_t *image, size_t size, char *msg, size_t cap)
     return true;
 }
 
-void emu_frame(uint8_t pad, uint16_t *(*line)(int y), void (*done)(int y))
+void emu_frame(uint8_t pad, uint16_t *(*line)(int y), void (*done)(int y), uint8_t *audio)
 {
     uint8_t p = 0;                       // у ядра обратный порядок битов
     for (int i = 0; i < 8; i++) p |= ((pad >> i) & 1) << (7 - i);
     nes.pad = p;
-    nes.runFrame(line != nullptr, line, done);
+    nes.runFrame(line != nullptr, line, done, audio, audio ? EMU_AUDIO_SAMPLES : 0);
 }
+
+void emu_reset(void) { nes.reset(); }
 
 uint8_t *emu_sram(void) { return nes.sram; }
 bool emu_has_battery(void) { return nes.rom.battery; }

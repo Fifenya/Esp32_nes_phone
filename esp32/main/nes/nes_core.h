@@ -243,10 +243,11 @@ struct Nes {
     if (m3Counter == 0 && m3IrqOn) m3Irq = true;
   }
 
-  // Один кадр NTSC без звука. line(y) даёт буфер строки (или nullptr), done(y) — строка готова.
+  // Один кадр NTSC. audio — 8-битный моно-буфер (nullptr/0 — без звука). line(y) даёт буфер строки (или nullptr), done(y) — строка готова.
   template <class Line, class Done>
-  void runFrame(bool draw, Line line_buf, Done done) {
+  void runFrame(bool draw, Line line_buf, Done done, uint8_t* audio, int samples) {
     if (!loaded) return;
+    int made = 0;
     for (int line = 0; line < 262; line++) {
       if (line < 240) {
         uint16_t* out = draw ? line_buf(line) : nullptr;
@@ -263,6 +264,9 @@ struct Nes {
 
       // квартальные такты frame counter APU: 4 раза за кадр
       if (line == 65 || line == 130 || line == 195 || line == 261) apu.clockFrame();
+
+      for (const int upto = samples * (line + 1) / 262; made < upto; made++)
+        audio[made] = apu.sample(100, false);
     }
   }
 };
