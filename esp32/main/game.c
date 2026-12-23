@@ -13,6 +13,7 @@
 #include "freertos/task.h"
 #include "input.h"
 #include "lcd.h"
+#include "speaker.h"
 #include "web.h"
 
 #define STRIP 16
@@ -108,7 +109,7 @@ static void save_path(const char *name, char *out, size_t cap)
     snprintf(out, cap, STORAGE "/%s.sav", name);
 }
 
-bool game_run(const char *name, char *msg, size_t cap)
+bool game_run(const char *name, bool speaker, char *msg, size_t cap)
 {
     size_t size = 0;
     esp_partition_mmap_handle_t map;
@@ -152,8 +153,9 @@ bool game_run(const char *name, char *msg, size_t cap)
         if (cmd == CMD_RESET) emu_reset();
 
         uint8_t *audio = NULL;
-        if (web_audio_wanted()) audio = sound + sound_frames * EMU_AUDIO_SAMPLES;
-        else sound_frames = 0;
+        bool web = web_audio_wanted();
+        if (!web) sound_frames = 0;
+        if (web || speaker) audio = sound + sound_frames * EMU_AUDIO_SAMPLES;
 
         // Кадр идёт по SPI ~25 мс: рисуем не чаще чем через один.
         // Отстаём — пропускаем отрисовку, но не больше трёх кадров подряд.
@@ -168,7 +170,8 @@ bool game_run(const char *name, char *msg, size_t cap)
             skipped++;
         }
         frames++;
-        if (audio && ++sound_frames == AUDIO_FRAMES) {
+        if (audio && speaker) speaker_write(audio, EMU_AUDIO_SAMPLES);
+        if (audio && web && ++sound_frames == AUDIO_FRAMES) {
             web_audio_send(sound, sizeof(sound));
             sound_frames = 0;
         }

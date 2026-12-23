@@ -51,7 +51,7 @@ int main(int argc, char **argv)
     static const char *demo[] = {"Alpha Quest.nes", "Brick Tower.nes", "Comet Run.sms"};
     for (u.count = 0; u.count < 3; u.count++) strcpy(u.games[u.count], demo[u.count]);
     ui_input(&u, BTN_UP);
-    assert(u.cursor == 3);
+    assert(u.cursor == 4);
     ui_input(&u, BTN_DOWN);
     assert(u.cursor == 0);
     ui_input(&u, BTN_DOWN);
@@ -71,7 +71,9 @@ int main(int argc, char **argv)
     u.count = UI_MAX_GAMES;
     u.cursor = 0;
     for (int i = 0; i < 40; i++) ui_input(&u, BTN_RIGHT);
-    assert(u.cursor == UI_MAX_GAMES && u.top == UI_MAX_GAMES + UI_EXTRA - UI_ROWS);
+    assert(u.cursor == UI_MAX_GAMES + 1 && u.top == UI_MAX_GAMES + UI_EXTRA - UI_ROWS);
+    ui_input(&u, BTN_A);
+    assert(u.speaker);
     puts("OK");
     return 0;
 }

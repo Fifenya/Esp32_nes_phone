@@ -12,6 +12,7 @@
 #include "input.h"
 #include "lcd.h"
 #include "nvs_flash.h"
+#include "speaker.h"
 #include "ui.h"
 #include "web.h"
 
@@ -44,6 +45,21 @@ static void scan_games(void)
     ui_clamp(&ui);
 }
 
+// настройка динамика переживает выключение
+static void speaker_setting(bool save)
+{
+    nvs_handle_t h;
+    if (nvs_open("console", NVS_READWRITE, &h) != ESP_OK) return;
+    uint8_t v = ui.speaker;
+    if (save) {
+        nvs_set_u8(h, "speaker", v);
+        nvs_commit(h);
+    } else if (nvs_get_u8(h, "speaker", &v) == ESP_OK) {
+        ui.speaker = v;
+    }
+    nvs_close(h);
+}
+
 static void load_info(void)
 {
     char path[80];
@@ -65,7 +81,7 @@ static void open_game(void)
     load_info();
     ui.message[0] = 0;
     if (!strncmp(ui.info.format, "INES", 4) || !strncmp(ui.info.format, "NES", 3)) {
-        if (game_run(ui.games[ui.cursor], ui.message, sizeof(ui.message))) return;
+        if (game_run(ui.games[ui.cursor], ui.speaker, ui.message, sizeof(ui.message))) return;
     } else {
         snprintf(ui.message, sizeof(ui.message), "This format is not supported yet");
     }
@@ -80,6 +96,8 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+    speaker_setting(false);
+    speaker_init();
 
     lcd_init();
     lcd_render(draw_boot, "STARTING...");   // первый запуск форматирует память
@@ -111,10 +129,12 @@ void app_main(void)
         } else repeat = 0;
         prev = now;
         if (pressed) {
+            bool speaker = ui.speaker;
             if (ui_input(&ui, pressed)) {
                 open_game();
                 prev = 0;
             }
+            if (speaker != ui.speaker) speaker_setting(true);
             dirty = true;
         }
         if (dirty) {
