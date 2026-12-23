@@ -1,0 +1,5 @@
+# Код эмулятора — во внутренней ОЗУ, без промахов кэша флеш-памяти
+[mapping:emu]
+archive: libmain.a
+entries:
+    emu (noflash)

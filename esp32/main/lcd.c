@@ -13,10 +13,20 @@
 
 static spi_device_handle_t spi;
 static uint16_t *strip;
+static spi_transaction_t async_t;
+static bool async_busy;
 
 static void IRAM_ATTR set_dc(spi_transaction_t *t)
 {
     gpio_set_level(PIN_LCD_DC, (int)t->user);
+}
+
+void lcd_wait(void)
+{
+    if (!async_busy) return;
+    spi_transaction_t *done;
+    ESP_ERROR_CHECK(spi_device_get_trans_result(spi, &done, portMAX_DELAY));
+    async_busy = false;
 }
 
 static void send(int dc, const void *data, size_t len)
@@ -37,6 +47,37 @@ static void cmd(uint8_t c, const uint8_t *data, size_t len)
     }
 }
 
+void lcd_set_speed(int hz)
+{
+    if (spi) {
+        lcd_wait();
+        ESP_ERROR_CHECK(spi_bus_remove_device(spi));
+    }
+    spi_device_interface_config_t dev = {
+        .clock_speed_hz = hz, .mode = 0, .spics_io_num = PIN_LCD_CS,
+        .queue_size = 1, .pre_cb = set_dc,
+        .flags = SPI_DEVICE_NO_DUMMY | SPI_DEVICE_HALFDUPLEX,
+    };
+    ESP_ERROR_CHECK(spi_bus_add_device(SPI3_HOST, &dev, &spi));
+}
+
+static void window(int x, int y, int w, int h)
+{
+    int x1 = x + w - 1, y1 = y + h - 1;
+    cmd(0x2A, (const uint8_t[]){x >> 8, x & 0xFF, x1 >> 8, x1 & 0xFF}, 4);
+    cmd(0x2B, (const uint8_t[]){y >> 8, y & 0xFF, y1 >> 8, y1 & 0xFF}, 4);
+    cmd(0x2C, NULL, 0);
+}
+
+void lcd_blit(int x, int y, int w, int h, const uint16_t *px)
+{
+    lcd_wait();
+    window(x, y, w, h);
+    async_t = (spi_transaction_t){.length = (size_t)w * h * 16, .tx_buffer = px, .user = (void *)1};
+    ESP_ERROR_CHECK(spi_device_queue_trans(spi, &async_t, portMAX_DELAY));
+    async_busy = true;
+}
+
 void lcd_init(void)
 {
     gpio_config_t io = {
@@ -52,11 +93,7 @@ void lcd_init(void)
         .max_transfer_sz = SCREEN_W * STRIP * 2,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO));
-    spi_device_interface_config_t dev = {
-        .clock_speed_hz = LCD_SPI_HZ, .mode = 0, .spics_io_num = PIN_LCD_CS,
-        .queue_size = 1, .pre_cb = set_dc, .flags = SPI_DEVICE_NO_DUMMY,
-    };
-    ESP_ERROR_CHECK(spi_bus_add_device(SPI3_HOST, &dev, &spi));
+    lcd_set_speed(LCD_SPI_HZ);
     strip = heap_caps_malloc(SCREEN_W * STRIP * 2, MALLOC_CAP_DMA);
     assert(strip);
 
@@ -75,9 +112,8 @@ void lcd_init(void)
 
 void lcd_render(void (*draw)(const void *ctx, canvas_t *c), const void *ctx)
 {
-    cmd(0x2A, (const uint8_t[]){0, 0, (SCREEN_W - 1) >> 8, (SCREEN_W - 1) & 0xFF}, 4);
-    cmd(0x2B, (const uint8_t[]){0, 0, 0, SCREEN_H - 1}, 4);
-    cmd(0x2C, NULL, 0);
+    lcd_wait();
+    window(0, 0, SCREEN_W, SCREEN_H);
     for (int y = 0; y < SCREEN_H; y += STRIP) {
         canvas_t c = {.px = strip, .y0 = y, .h = STRIP};
         draw(ctx, &c);

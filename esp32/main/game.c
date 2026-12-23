@@ -1,0 +1,184 @@
+#include "game.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "emu.h"
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_partition.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "input.h"
+#include "lcd.h"
+#include "web.h"
+
+#define STRIP 16
+#define LEFT ((SCREEN_W - 256) / 2)
+#define FRAME_US 16639               // 60,1 кадра в секунду (NTSC)
+
+static uint16_t *strips[2];
+static int cur;
+
+static uint16_t *line_buf(int y) { return strips[cur] + (y % STRIP) * 256; }
+
+static void line_done(int y)
+{
+    if (y % STRIP != STRIP - 1) return;
+    lcd_blit(LEFT, y - (STRIP - 1), 256, STRIP, strips[cur]);
+    cur ^= 1;
+}
+
+static void draw_black(const void *ctx, canvas_t *c)
+{
+    gfx_fill(c, 0, 0, SCREEN_W, SCREEN_H, RGB(0, 0, 0));
+    if (ctx) gfx_label(c, 124, 112, ctx, RGB(255, 255, 255), 10);
+}
+
+// Счётчики в левом поле: кадры эмуляции и нарисованные кадры за секунду
+static void show_fps(int emulated, int drawn)
+{
+    static DMA_ATTR uint16_t out[32 * 16];
+    uint16_t *line = strips[cur];          // свободная полоса: 256*16 >= 320*12
+    lcd_wait();
+    for (int i = 0; i < 2; i++) {
+        canvas_t c = {.px = line, .y0 = 0, .h = 12};
+        char s[12];
+        snprintf(s, sizeof(s), "%d", i ? drawn : emulated);
+        gfx_fill(&c, 0, 0, 32, 12, RGB(0, 0, 0));
+        gfx_label(&c, 4, 0, s, RGB(120, 120, 120), 3);
+        memset(out, 0, sizeof(out));
+        for (int y = 0; y < 12; y++) memcpy(out + y * 32, line + y * SCREEN_W, 64);
+        lcd_blit(0, i * 16, 32, 16, out);
+        lcd_wait();
+    }
+}
+
+// Копирует файл в раздел romrun и отображает его в память
+static const uint8_t *load_rom(const char *name, size_t *size, esp_partition_mmap_handle_t *map,
+                               char *msg, size_t cap)
+{
+    char path[80];
+    static uint8_t buf[4096];
+    struct stat st;
+    snprintf(path, sizeof(path), STORAGE "/%s", name);
+    const esp_partition_t *part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, "romrun");
+    FILE *f = stat(path, &st) == 0 ? fopen(path, "rb") : NULL;
+    if (!f || !part) {
+        snprintf(msg, cap, f ? "No romrun partition" : "Cannot open file");
+        if (f) fclose(f);
+        return NULL;
+    }
+    *size = (size_t)st.st_size;
+    size_t n = fread(buf, 1, 16, f);
+    if (n != 16 || !emu_check(buf, *size, msg, cap)) {
+        if (n != 16) snprintf(msg, cap, "File too short");
+        fclose(f);
+        return NULL;
+    }
+    if (*size > part->size) {
+        snprintf(msg, cap, "ROM is too big for this board");
+        fclose(f);
+        return NULL;
+    }
+    rewind(f);
+    size_t done = 0;
+    bool ok = esp_partition_erase_range(part, 0, (*size + 4095) & ~4095u) == ESP_OK;
+    while (ok && done < *size) {
+        n = fread(buf, 1, sizeof(buf), f);
+        ok = n && esp_partition_write(part, done, buf, n) == ESP_OK;
+        done += n;
+    }
+    fclose(f);
+    const void *ptr = NULL;
+    if (!ok || esp_partition_mmap(part, 0, *size, ESP_PARTITION_MMAP_DATA, &ptr, map) != ESP_OK) {
+        snprintf(msg, cap, "Flash write failed");
+        return NULL;
+    }
+    return ptr;
+}
+
+static void save_path(const char *name, char *out, size_t cap)
+{
+    snprintf(out, cap, STORAGE "/%s.sav", name);
+}
+
+bool game_run(const char *name, bool fast_spi, char *msg, size_t cap)
+{
+    size_t size = 0;
+    esp_partition_mmap_handle_t map;
+    lcd_render(draw_black, "Loading...");
+    const uint8_t *rom = load_rom(name, &size, &map, msg, cap);
+    if (!rom) return false;
+    if (!emu_insert(rom, size, msg, cap)) {
+        esp_partition_munmap(map);
+        return false;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (!strips[i]) strips[i] = heap_caps_malloc(256 * STRIP * 2, MALLOC_CAP_DMA);
+        assert(strips[i]);
+    }
+
+    char path[96];
+    save_path(name, path, sizeof(path));
+    if (emu_has_battery()) {
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            if (fread(emu_sram(), 1, EMU_SRAM_SIZE, f) != EMU_SRAM_SIZE)
+                memset(emu_sram(), 0, EMU_SRAM_SIZE);
+            fclose(f);
+        }
+    }
+
+    lcd_render(draw_black, NULL);
+    while (input_get() & (BTN_A | BTN_START)) vTaskDelay(pdMS_TO_TICKS(10));
+
+    int64_t next = esp_timer_get_time(), second = next;
+    int exit_hold = 0, frames = 0, drawn = 0, skipped = 0;
+    for (;;) {
+        uint8_t pad = input_get();
+        if ((pad & (BTN_SELECT | BTN_START)) == (BTN_SELECT | BTN_START)) {
+            if (++exit_hold >= 60) break;
+        } else exit_hold = 0;
+
+        // На 40 МГц кадр идёт по SPI ~25 мс: рисуем не чаще чем через один.
+        // Отстаём — пропускаем отрисовку, но не больше трёх кадров подряд.
+        bool late = esp_timer_get_time() > next + FRAME_US;
+        bool draw = skipped >= (fast_spi ? 0 : 1) && (!late || skipped >= 3);
+        if (draw) {
+            emu_frame(pad, line_buf, line_done);
+            drawn++;
+            skipped = 0;
+        } else {
+            emu_frame(pad, NULL, NULL);
+            skipped++;
+        }
+        frames++;
+
+        int64_t now = esp_timer_get_time();
+        if (now - second >= 1000000) {
+            show_fps(frames, drawn);
+            frames = drawn = 0;
+            second = now;
+        }
+        next += FRAME_US;
+        if (now - next > 100000) next = now;   // сильно отстали — не догоняем
+        while (next - esp_timer_get_time() > 1500) vTaskDelay(1);
+        while (esp_timer_get_time() < next) {}
+    }
+    lcd_wait();
+    esp_partition_munmap(map);
+
+    if (emu_has_battery() && emu_sram_dirty()) {
+        FILE *f = fopen(path, "wb");
+        if (f) {
+            fwrite(emu_sram(), 1, EMU_SRAM_SIZE, f);
+            fclose(f);
+        }
+    }
+    while (input_get()) vTaskDelay(pdMS_TO_TICKS(10));
+    return true;
+}

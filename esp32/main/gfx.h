@@ -1,6 +1,10 @@
 #pragma once
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define SCREEN_W 320
 #define SCREEN_H 240
 
@@ -15,3 +19,9 @@ typedef struct {
 
 void gfx_fill(canvas_t *c, int x, int y, int w, int h, uint16_t color);
 void gfx_text(canvas_t *c, int x, int y, const char *s, uint16_t color, int scale, int max_chars);
+// Средний шрифт 8x14 со строчными буквами
+void gfx_label(canvas_t *c, int x, int y, const char *s, uint16_t color, int max_chars);
+
+#ifdef __cplusplus
+}
+#endif

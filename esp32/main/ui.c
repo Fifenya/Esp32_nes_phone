@@ -14,7 +14,7 @@
 
 void ui_clamp(ui_t *u)
 {
-    int items = u->count + 1;
+    int items = u->count + UI_EXTRA;
     if (u->cursor >= items) u->cursor = items - 1;
     if (u->cursor < 0) u->cursor = 0;
     if (u->cursor < u->top) u->top = u->cursor;
@@ -29,7 +29,7 @@ bool ui_input(ui_t *u, uint8_t pressed)
         if (pressed & BTN_B) u->screen = UI_LIST;
         return false;
     }
-    int items = u->count + 1;
+    int items = u->count + UI_EXTRA;
     if (pressed & BTN_UP)    u->cursor = (u->cursor + items - 1) % items;
     if (pressed & (BTN_DOWN | BTN_SELECT)) u->cursor = (u->cursor + 1) % items;
     if (pressed & BTN_LEFT)  u->cursor -= UI_ROWS;
@@ -37,7 +37,8 @@ bool ui_input(ui_t *u, uint8_t pressed)
     ui_clamp(u);
     if (pressed & (BTN_A | BTN_START)) {
         if (u->cursor == u->count) u->screen = UI_COLORS;
-        else { u->screen = UI_INFO; return true; }
+        else if (u->cursor == u->count + 1) u->fast_spi = !u->fast_spi;
+        else return true;
     }
     return false;
 }
@@ -45,43 +46,43 @@ bool ui_input(ui_t *u, uint8_t pressed)
 static void draw_list(const ui_t *u, canvas_t *c)
 {
     char num[16];
-    for (int row = 0; row < UI_ROWS && u->top + row < u->count + 1; row++) {
-        int i = u->top + row, y = 40 + row * 19;
-        bool sel = i == u->cursor, test = i == u->count;
+    for (int row = 0; row < UI_ROWS && u->top + row < u->count + UI_EXTRA; row++) {
+        int i = u->top + row, y = 38 + row * 14;
+        bool sel = i == u->cursor;
         if (sel) {
-            gfx_fill(c, 8, y - 3, 304, 19, SEL);
-            gfx_text(c, 12, y, ">", YELLOW, 2, 1);
+            gfx_fill(c, 8, y, 304, 14, SEL);
+            gfx_label(c, 12, y, ">", YELLOW, 1);
         }
         snprintf(num, sizeof(num), "%03d.", i + 1);
-        gfx_text(c, 28, y, num, sel ? YELLOW : CYAN, 2, 4);
+        gfx_label(c, 24, y, num, sel ? YELLOW : CYAN, 4);
         char name[ROM_NAME_MAX];
-        snprintf(name, sizeof(name), "%s", test ? "COLOR TEST" : u->games[i]);
-        char *dot = test ? NULL : strrchr(name, '.');
-        if (dot) *dot = 0;
-        gfx_text(c, 82, y, name, sel ? YELLOW : WHITE, 2, 19);
+        if (i == u->count) snprintf(name, sizeof(name), "COLOR TEST");
+        else if (i > u->count) snprintf(name, sizeof(name), "SCREEN SPI: %d MHZ", u->fast_spi ? 80 : 40);
+        else {
+            snprintf(name, sizeof(name), "%s", u->games[i]);
+            char *dot = strrchr(name, '.');
+            if (dot) *dot = 0;
+        }
+        gfx_label(c, 64, y, name, sel ? YELLOW : WHITE, 31);
     }
-    if (!u->count) {
-        gfx_text(c, 28, 80, "NO GAMES YET.", GREY, 2, 24);
-        gfx_text(c, 28, 100, "UPLOAD A ROM FROM THE", GREY, 2, 24);
-        gfx_text(c, 28, 120, "WEB PAGE.", GREY, 2, 24);
-    }
+    if (!u->count) gfx_label(c, 24, 100, "No games yet. Upload a ROM from the web page.", GREY, 36);
 }
 
 static void draw_info(const ui_t *u, canvas_t *c)
 {
-    char s[48];
-    gfx_text(c, 16, 48, u->games[u->cursor], YELLOW, 2, 24);
-    snprintf(s, sizeof(s), "FORMAT: %s", u->info.format);
-    gfx_text(c, 16, 80, s, WHITE, 2, 24);
-    snprintf(s, sizeof(s), "SIZE: %u KB", (u->info.size + 1023) / 1024);
-    gfx_text(c, 16, 102, s, WHITE, 2, 24);
+    char s[64];
+    gfx_label(c, 16, 48, u->games[u->cursor], YELLOW, 36);
+    snprintf(s, sizeof(s), "Format: %s", u->info.format);
+    gfx_label(c, 16, 76, s, WHITE, 36);
+    snprintf(s, sizeof(s), "Size: %u KB", (u->info.size + 1023) / 1024);
+    gfx_label(c, 16, 92, s, WHITE, 36);
     if (u->info.mapper >= 0) {
-        snprintf(s, sizeof(s), "MAPPER: %d", u->info.mapper);
-        gfx_text(c, 16, 124, s, WHITE, 2, 24);
+        snprintf(s, sizeof(s), "Mapper: %d", u->info.mapper);
+        gfx_label(c, 16, 108, s, WHITE, 36);
         snprintf(s, sizeof(s), "PRG %u KB  CHR %u KB", u->info.prg_kb, u->info.chr_kb);
-        gfx_text(c, 16, 146, s, WHITE, 2, 24);
+        gfx_label(c, 16, 124, s, WHITE, 36);
     }
-    gfx_text(c, 16, 180, "EMULATOR: NEXT STAGE", GREY, 2, 24);
+    gfx_label(c, 16, 160, u->message, RGB(255, 112, 112), 36);
 }
 
 static void draw_colors(canvas_t *c)
@@ -112,6 +113,6 @@ void ui_draw(const ui_t *u, canvas_t *c)
     else draw_colors(c);
 
     gfx_text(c, 8, 214, "WIFI " WIFI_SSID "  PASS " WIFI_PASS, CYAN, 1, 52);
-    gfx_text(c, 8, 226, u->screen == UI_LIST ? "HTTP://192.168.4.1   A-OPEN"
+    gfx_text(c, 8, 226, u->screen == UI_LIST ? "HTTP://192.168.4.1  A-PLAY  SEL+START-EXIT"
                                               : "HTTP://192.168.4.1   B-BACK", GREY, 1, 52);
 }

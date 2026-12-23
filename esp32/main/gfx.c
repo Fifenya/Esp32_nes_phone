@@ -1,4 +1,5 @@
 #include "gfx.h"
+#include "font8x14.h"
 
 // Шрифт 5x7, символы 0x20..0x5F, по столбцам, младший бит сверху
 static const uint8_t font[64][5] = {
@@ -44,5 +45,17 @@ void gfx_text(canvas_t *c, int x, int y, const char *s, uint16_t color, int scal
             for (int row = 0; row < 7; row++)
                 if (font[ch - 0x20][col] & (1 << row))
                     gfx_fill(c, x + col * scale, y + row * scale, scale, scale, color);
+    }
+}
+
+void gfx_label(canvas_t *c, int x, int y, const char *s, uint16_t color, int max_chars)
+{
+    if (y + 14 <= c->y0 || y >= c->y0 + c->h) return;
+    for (int n = 0; s[n] && n < max_chars; n++, x += 8) {
+        unsigned ch = (unsigned char)s[n];
+        if (ch < 0x20 || ch > 0x7E) ch = '?';
+        for (int row = 0; row < 14; row++)
+            for (int col = 0; col < 8; col++)
+                if (font8x14[ch - 0x20][row] & (0x80 >> col)) gfx_fill(c, x + col, y + row, 1, 1, color);
     }
 }

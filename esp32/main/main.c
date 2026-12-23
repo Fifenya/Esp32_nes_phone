@@ -3,9 +3,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "board.h"
 #include "esp_spiffs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "game.h"
 #include "input.h"
 #include "lcd.h"
 #include "nvs_flash.h"
@@ -57,6 +59,18 @@ static void load_info(void)
     rom_parse(ui.games[ui.cursor], head, len, (unsigned)st.st_size, &ui.info);
 }
 
+static void open_game(void)
+{
+    load_info();
+    ui.message[0] = 0;
+    if (!strncmp(ui.info.format, "INES", 4) || !strncmp(ui.info.format, "NES", 3)) {
+        if (game_run(ui.games[ui.cursor], ui.fast_spi, ui.message, sizeof(ui.message))) return;
+    } else {
+        snprintf(ui.message, sizeof(ui.message), "This format is not supported yet");
+    }
+    ui.screen = UI_INFO;
+}
+
 void app_main(void)
 {
     esp_err_t err = nvs_flash_init();
@@ -91,7 +105,12 @@ void app_main(void)
         } else repeat = 0;
         prev = now;
         if (pressed) {
-            if (ui_input(&ui, pressed)) load_info();
+            bool fast = ui.fast_spi;
+            if (ui_input(&ui, pressed)) {
+                open_game();
+                prev = 0;
+            }
+            if (fast != ui.fast_spi) lcd_set_speed(ui.fast_spi ? 80 * 1000 * 1000 : LCD_SPI_HZ);
             dirty = true;
         }
         if (dirty) {
