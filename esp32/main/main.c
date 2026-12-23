@@ -16,7 +16,7 @@
 #include "ui.h"
 #include "web.h"
 
-static ui_t ui;
+static ui_t ui = {.bgr = true};   // у этой партии дисплея порядок BGR
 
 static void draw_ui(const void *ctx, canvas_t *c) { ui_draw(ctx, c); }
 
