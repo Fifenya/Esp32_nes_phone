@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include "emu.h"
@@ -17,20 +18,21 @@
 #include "web.h"
 
 #define STRIP 16
-#define LEFT ((SCREEN_W - 256) / 2)
 #define FRAME_US 16639               // 60,1 кадра в секунду (NTSC)
 
 #define AUDIO_FRAMES 3               // отправка порциями по ~50 мс
 
 static uint16_t *strips[2];
 static int cur;
+static int width, height, left, top;   // окно картинки на экране
 
-static uint16_t *line_buf(int y) { return strips[cur] + (y % STRIP) * 256; }
+static uint16_t *line_buf(int y) { return strips[cur] + (y % STRIP) * width; }
 
 static void line_done(int y)
 {
-    if (y % STRIP != STRIP - 1) return;
-    lcd_blit(LEFT, y - (STRIP - 1), 256, STRIP, strips[cur]);
+    if (y % STRIP != STRIP - 1 && y != height - 1) return;
+    int first = y - y % STRIP;
+    lcd_blit(left, top + first, width, y - first + 1, strips[cur]);
     cur ^= 1;
 }
 
@@ -60,7 +62,7 @@ static void show_fps(int emulated, int drawn)
 }
 
 // Копирует файл в раздел romrun и отображает его в память
-static const uint8_t *load_rom(const char *name, size_t *size, esp_partition_mmap_handle_t *map,
+static const uint8_t *load_rom(const char *name, emu_system_t sys, size_t *size, esp_partition_mmap_handle_t *map,
                                char *msg, size_t cap)
 {
     char path[80];
@@ -77,7 +79,7 @@ static const uint8_t *load_rom(const char *name, size_t *size, esp_partition_mma
     }
     *size = (size_t)st.st_size;
     size_t n = fread(buf, 1, 16, f);
-    if (n != 16 || !emu_check(buf, *size, msg, cap)) {
+    if (n != 16 || !emu_check(sys, buf, *size, msg, cap)) {
         if (n != 16) snprintf(msg, cap, "File too short");
         fclose(f);
         return NULL;
@@ -114,9 +116,12 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
     size_t size = 0;
     esp_partition_mmap_handle_t map;
     lcd_render(draw_black, "Loading...");
-    const uint8_t *rom = load_rom(name, &size, &map, msg, cap);
+    const char *ext = strrchr(name, '.');
+    emu_system_t sys = ext && !strcasecmp(ext, ".sms") ? EMU_SMS
+                     : ext && !strcasecmp(ext, ".gg") ? EMU_GG : EMU_NES;
+    const uint8_t *rom = load_rom(name, sys, &size, &map, msg, cap);
     if (!rom) return false;
-    if (!emu_insert(rom, size, msg, cap)) {
+    if (!emu_insert(sys, rom, size, msg, cap)) {
         esp_partition_munmap(map);
         return false;
     }
@@ -124,6 +129,10 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
         if (!strips[i]) strips[i] = heap_caps_malloc(256 * STRIP * 2, MALLOC_CAP_DMA);
         assert(strips[i]);
     }
+
+    emu_video(&width, &height);
+    left = (SCREEN_W - width) / 2;
+    top = (SCREEN_H - height) / 2;
 
     char path[96];
     save_path(name, path, sizeof(path));
@@ -188,7 +197,6 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
         while (esp_timer_get_time() < next) {}
     }
     lcd_wait();
-    esp_partition_munmap(map);
 
     if (emu_has_battery() && emu_sram_dirty()) {
         FILE *f = fopen(path, "wb");
@@ -197,6 +205,8 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
             fclose(f);
         }
     }
+    emu_close();
+    esp_partition_munmap(map);
     while (input_get()) vTaskDelay(pdMS_TO_TICKS(10));
     return true;
 }

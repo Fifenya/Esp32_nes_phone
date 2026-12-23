@@ -1,6 +1,8 @@
 #include "emu.h"
+#include <new>
 #include "gfx.h"
 #include "nes/nes_core.h"
+#include "sms/sms.h"
 
 // Палитра NTSC PPU 2C02 (общепринятое RGB-приближение)
 #define C(v) RGB(((v) >> 16) & 0xFF, ((v) >> 8) & 0xFF, (v) & 0xFF)
@@ -27,14 +29,36 @@ static bool parse(const uint8_t *h, size_t size, NesRom &r, char *msg, size_t ca
     return true;
 }
 
-bool emu_check(const uint8_t header[16], size_t size, char *msg, size_t cap)
+static emu_system_t current = EMU_NES;
+static Sms *sms;                       // ~33 КБ, только пока идёт игра Sega
+
+bool emu_check(emu_system_t sys, const uint8_t header[16], size_t size, char *msg, size_t cap)
 {
-    NesRom r;
-    return parse(header, size, r, msg, cap);
+    if (sys == EMU_NES) {
+        NesRom r;
+        return parse(header, size, r, msg, cap);
+    }
+    if (size < 8192) { snprintf(msg, cap, "File too short"); return false; }
+    return true;
 }
 
-bool emu_insert(const uint8_t *image, size_t size, char *msg, size_t cap)
+void emu_close(void)
 {
+    delete sms;
+    sms = nullptr;
+}
+
+bool emu_insert(emu_system_t sys, const uint8_t *image, size_t size, char *msg, size_t cap)
+{
+    emu_close();
+    current = sys;
+    if (!emu_check(sys, image, size, msg, cap)) return false;
+    if (sys != EMU_NES) {
+        sms = new (std::nothrow) Sms();
+        if (!sms) { snprintf(msg, cap, "Not enough memory"); return false; }
+        sms->load(image, (uint32_t)size, sys == EMU_GG);
+        return true;
+    }
     NesRom r;
     if (!parse(image, size, r, msg, cap)) return false;
     const uint8_t *prg = image + 16 + (r.trainer ? 512 : 0);
@@ -47,16 +71,37 @@ bool emu_insert(const uint8_t *image, size_t size, char *msg, size_t cap)
     return true;
 }
 
-void emu_frame(uint8_t pad, uint16_t *(*line)(int y), void (*done)(int y), uint8_t *audio)
+void emu_video(int *width, int *height)
 {
-    uint8_t p = 0;                       // у ядра обратный порядок битов
-    for (int i = 0; i < 8; i++) p |= ((pad >> i) & 1) << (7 - i);
-    nes.pad = p;
-    nes.runFrame(line != nullptr, line, done, audio, audio ? EMU_AUDIO_SAMPLES : 0);
+    *width = current == EMU_GG ? 240 : 256;
+    *height = current == EMU_NES ? 240 : current == EMU_SMS ? 192 : 216;
 }
 
-void emu_reset(void) { nes.reset(); }
+void emu_frame(uint8_t pad, uint16_t *(*line)(int y), void (*done)(int y), uint8_t *audio)
+{
+    const int samples = audio ? EMU_AUDIO_SAMPLES : 0;
+    if (current != EMU_NES) {
+        // порт $DC: вверх, вниз, влево, вправо, кнопка 1 (B), кнопка 2 (A); 0 = нажато
+        uint8_t p = (pad >> 4) & 0x0F;
+        if (pad & 2) p |= 0x10;
+        if (pad & 1) p |= 0x20;
+        sms->pad = (uint8_t)~p;
+        sms->start = (pad & 8) && !(pad & 4);     // Select+Start — выход, не пауза
+        sms->runFrame(line != nullptr, line, done, audio, samples);
+        return;
+    }
+    uint8_t p = 0;                       // у ядра NES обратный порядок битов
+    for (int i = 0; i < 8; i++) p |= ((pad >> i) & 1) << (7 - i);
+    nes.pad = p;
+    nes.runFrame(line != nullptr, line, done, audio, samples);
+}
 
-uint8_t *emu_sram(void) { return nes.sram; }
-bool emu_has_battery(void) { return nes.rom.battery; }
-bool emu_sram_dirty(void) { return nes.sramDirty; }
+void emu_reset(void)
+{
+    if (current == EMU_NES) nes.reset();
+    else sms->reset();
+}
+
+uint8_t *emu_sram(void) { return current == EMU_NES ? nes.sram : sms->cart; }
+bool emu_has_battery(void) { return current == EMU_NES ? nes.rom.battery : true; }
+bool emu_sram_dirty(void) { return current == EMU_NES ? nes.sramDirty : sms->sramDirty; }

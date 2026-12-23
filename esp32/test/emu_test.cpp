@@ -1,12 +1,67 @@
 // Ядро на компьютере: CPU, NMI, ввод, вывод кадра, мапперы
 #include <assert.h>
 #include <stdio.h>
+#include <initializer_list>
 #include "../main/emu.cpp"
 
 static uint16_t screen[240 * 256];
 static int lines;
 static uint16_t *line(int y) { return screen + y * 256; }
 static void done(int) { lines++; }
+
+// Программа для Z80: палитра, один тайл, включить экран и кадровое прерывание
+static void sega(char *msg, size_t cap)
+{
+    static uint8_t rom[32768];
+    static uint8_t pcm[EMU_AUDIO_SAMPLES];
+    const uint8_t boot[] = {0xF3, 0xED, 0x56, 0xC3, 0x00, 0x01};
+    memcpy(rom, boot, sizeof(boot));
+    // $0038: читаем статус VDP, считаем прерывания в $C000, читаем кнопки в $C001
+    const uint8_t isr[] = {0xF5, 0xDB, 0xBF, 0x21, 0x00, 0xC0, 0x34, 0xDB, 0xDC, 0x32, 0x01, 0xC0, 0xF1, 0xFB, 0xC9};
+    memcpy(rom + 0x38, isr, sizeof(isr));
+    rom[0x66] = 0xED; rom[0x67] = 0x45;
+    int p = 0x100;
+    auto emit = [&](std::initializer_list<int> b) { for (int v : b) rom[p++] = (uint8_t)v; };
+    auto ctrl = [&](int lo, int hi) { emit({0x3E, lo, 0xD3, 0xBF, 0x3E, hi, 0xD3, 0xBF}); };
+    auto data = [&](int v) { emit({0x3E, v, 0xD3, 0xBE}); };
+    emit({0x31, 0xF0, 0xDF});
+    ctrl(0x04, 0x80); ctrl(0x00, 0x88); ctrl(0x00, 0x89); ctrl(0xFF, 0x82);
+    ctrl(0x00, 0xC0); data(0x03); data(0x0C);             // цвет 0 красный, 1 зелёный
+    ctrl(0x00, 0x40); for (int i = 0; i < 8; i++) { data(0xF0); data(0); data(0); data(0); }
+    emit({0x3E, 0x9F, 0xD3, 0x7F, 0x3E, 0x80, 0xD3, 0x7F, 0x3E, 0x20, 0xD3, 0x7F, 0x3E, 0x90, 0xD3, 0x7F});
+    ctrl(0xE0, 0x81);
+    emit({0xFB, 0x76, 0x18, 0xFD});
+
+    assert(emu_insert(EMU_SMS, rom, sizeof(rom), msg, cap));
+    int w, h;
+    emu_video(&w, &h);
+    assert(w == 256 && h == 192);
+    lines = 0;
+    for (int i = 0; i < 60; i++) emu_frame(1 /* A = кнопка 2 */, line, done, pcm);
+    assert(sms->ram[0] >= 58 && sms->ram[0] <= 60);
+    assert(sms->ram[1] == 0xDF);
+    assert(lines == 60 * 192);
+    assert(screen[0] == RGB(0, 255, 0) && screen[4] == RGB(255, 0, 0));
+    int lo = 255, hi = 0;
+    for (uint8_t v : pcm) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    assert(lo == 128 && hi == 128 + 31);
+    emu_reset();
+    assert(sms->ram[0] == 0);
+
+    // банки маппера Sega
+    static uint8_t big[8 * 16384];
+    for (int i = 0; i < 8; i++) big[i * 16384 + 0x400] = (uint8_t)i;
+    assert(emu_insert(EMU_GG, big, sizeof(big), msg, cap));
+    sms->wr(0xFFFF, 5); assert(sms->rd(0x8400) == 5);
+    sms->wr(0xFFFC, 0x08); sms->wr(0x8000, 42); assert(sms->rd(0x8000) == 42 && sms->cart[0] == 42);
+    emu_video(&w, &h);
+    assert(w == 240 && h == 216);
+    static uint16_t gg[216 * 240];
+    static int ggLines;
+    emu_frame(0, [](int y) { assert(y >= 0 && y < 216); return gg + y * 240; }, [](int) { ggLines++; }, nullptr);
+    assert(ggLines == 216);
+    emu_close();
+}
 
 int main()
 {
@@ -29,8 +84,8 @@ int main()
     memset(prg + 32768, 0xF0, 8192);   // тайл 0: левая половина цвет 3
 
     char msg[48];
-    assert(!emu_check(img, 100, msg, sizeof(msg)));
-    assert(emu_insert(img, sizeof(img), msg, sizeof(msg)));
+    assert(!emu_check(EMU_NES, img, 100, msg, sizeof(msg)));
+    assert(emu_insert(EMU_NES, img, sizeof(img), msg, sizeof(msg)));
     for (int i = 0; i < 120; i++) emu_frame(1 /* BTN_A */, i & 1 ? line : nullptr, done, nullptr);
     assert(nes.ram[0] >= 115 && nes.ram[0] <= 119);
     assert((nes.ram[1] & 1) == 1);
@@ -57,5 +112,6 @@ int main()
     insert(140); nes.write(0x6000, 0x10); assert(nesPrgMap[0] == big + 32768);
     insert(180); nes.write(0x8000, 2); assert(nesPrgMap[2] == big + 2 * 16384);
     insert(206); nes.write(0x8000, 7); nes.write(0x8001, 5); assert(nesPrgMap[1] == big + 5 * 8192);
+    sega(msg, sizeof(msg));
     puts("OK");
 }

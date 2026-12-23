@@ -80,7 +80,9 @@ static void open_game(void)
 {
     load_info();
     ui.message[0] = 0;
-    if (!strncmp(ui.info.format, "INES", 4) || !strncmp(ui.info.format, "NES", 3)) {
+    const char *f = ui.info.format;
+    if (!strncmp(f, "INES", 4) || !strncmp(f, "NES", 3) ||
+        !strcmp(f, "MASTER SYSTEM") || !strcmp(f, "GAME GEAR")) {
         if (game_run(ui.games[ui.cursor], ui.speaker, ui.message, sizeof(ui.message))) return;
     } else {
         snprintf(ui.message, sizeof(ui.message), "This format is not supported yet");
