@@ -54,7 +54,7 @@ static void add_display(int hz)
         .queue_size = 1, .pre_cb = set_dc,
         .flags = SPI_DEVICE_NO_DUMMY | SPI_DEVICE_HALFDUPLEX,
     };
-    ESP_ERROR_CHECK(spi_bus_add_device(SPI3_HOST, &dev, &spi));
+    ESP_ERROR_CHECK(spi_bus_add_device(LCD_HOST, &dev, &spi));
 }
 
 static void window(int x, int y, int w, int h)
@@ -88,13 +88,22 @@ void lcd_init(void)
     };
     ESP_ERROR_CHECK(gpio_config(&io));
     gpio_set_level(PIN_LCD_LED, 1);
+#ifdef PIN_TOUCH_CS
+    // тач и SD сидят рядом с экраном: пока не используются, отключаем их
+    const int idle_cs[] = {PIN_TOUCH_CS, PIN_SD_CS};
+    for (int i = 0; i < 2; i++) {
+        gpio_reset_pin(idle_cs[i]);
+        gpio_set_direction(idle_cs[i], GPIO_MODE_OUTPUT);
+        gpio_set_level(idle_cs[i], 1);
+    }
+#endif
 
     spi_bus_config_t bus = {
         .mosi_io_num = PIN_LCD_MOSI, .miso_io_num = PIN_LCD_MISO, .sclk_io_num = PIN_LCD_SCK,
         .quadwp_io_num = -1, .quadhd_io_num = -1,
         .max_transfer_sz = SCREEN_W * STRIP * 2,
     };
-    ESP_ERROR_CHECK(spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO));
+    ESP_ERROR_CHECK(spi_bus_initialize(LCD_HOST, &bus, SPI_DMA_CH_AUTO));
     add_display(LCD_SPI_HZ);
     strip = heap_caps_malloc(SCREEN_W * STRIP * 2, MALLOC_CAP_DMA);
     assert(strip);

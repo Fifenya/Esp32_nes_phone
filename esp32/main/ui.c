@@ -59,7 +59,7 @@ static void draw_list(const ui_t *u, canvas_t *c)
         char name[ROM_NAME_MAX];
         if (i == u->count) snprintf(name, sizeof(name), "COLOR TEST");
         else if (i == u->count + 2) snprintf(name, sizeof(name), "PANEL COLOR ORDER: %s", u->bgr ? "BGR" : "RGB");
-        else if (i > u->count) snprintf(name, sizeof(name), "SPEAKER (GPIO26): %s", u->speaker ? "ON" : "OFF");
+        else if (i > u->count) snprintf(name, sizeof(name), SPEAKER_LABEL ": %s", u->speaker ? "ON" : "OFF");
         else {
             snprintf(name, sizeof(name), "%s", u->games[i]);
             char *dot = strrchr(name, '.');

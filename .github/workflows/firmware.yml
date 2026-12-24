@@ -8,6 +8,12 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: esp32, name: sup_esp32}
+          - {target: esp32s3, name: fifenya_s3}
     steps:
       - uses: actions/checkout@v4
       - name: Проверки на хосте
@@ -16,11 +22,11 @@ jobs:
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v5.3.2
-          target: esp32
+          target: ${{ matrix.target }}
           path: esp32
-          command: idf.py build && cd build && esptool.py --chip esp32 merge_bin -o sup_esp32_full.bin @flash_args
+          command: idf.py build && cd build && esptool.py --chip ${{ matrix.target }} merge_bin -o ${{ matrix.name }}_full.bin @flash_args
       - uses: actions/upload-artifact@v4
         with:
-          name: sup_esp32
-          path: esp32/build/sup_esp32_full.bin
+          name: ${{ matrix.name }}
+          path: esp32/build/${{ matrix.name }}_full.bin
           if-no-files-found: error

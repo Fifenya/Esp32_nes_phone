@@ -1,6 +1,7 @@
 # FIFENYA
 
-Прошивка приставки: ESP32-WROOM-32 (4 МБ) + ILI9341.
+Прошивка приставки для ESP32-WROOM-32 и ESP32-S3 N16R8.
+Задумка, функции, распиновки обеих плат и черновик PCB — в [PROJECT.txt](PROJECT.txt).
 
 ## Прошивка (Flash Download Tool)
 1. GitHub → Actions → **firmware** → последний запуск → артефакт `sup_esp32` (нужен вход в GitHub), распаковать.
