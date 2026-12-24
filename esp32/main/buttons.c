@@ -1,0 +1,34 @@
+#include "buttons.h"
+#include "board.h"
+#include "driver/gpio.h"
+#include "esp_timer.h"
+#include "input.h"
+#include "keys.h"
+
+static const gpio_num_t pins[KEYS_COUNT] = {
+    PIN_BTN_A, PIN_BTN_B, PIN_BTN_SELECT, PIN_BTN_START,
+    PIN_BTN_UP, PIN_BTN_DOWN, PIN_BTN_LEFT, PIN_BTN_RIGHT, PIN_BTN_MENU,
+};
+
+static void poll(void *arg)
+{
+    static keys_t keys;
+    uint16_t raw = 0;
+    for (int i = 0; i < KEYS_COUNT; i++)
+        if (!gpio_get_level(pins[i])) raw |= 1u << i;
+    int event = keys_step(&keys, raw, (uint32_t)(esp_timer_get_time() / 1000));
+    input_set_buttons((uint8_t)keys.state);
+    if (event == KEYS_MENU) input_send_command(CMD_MENU);
+    else if (event == KEYS_REBOOT) input_send_command(CMD_REBOOT);
+}
+
+void buttons_init(void)
+{
+    gpio_config_t io = {.mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
+    for (int i = 0; i < KEYS_COUNT; i++) io.pin_bit_mask |= 1ULL << pins[i];
+    ESP_ERROR_CHECK(gpio_config(&io));
+    static esp_timer_handle_t timer;
+    const esp_timer_create_args_t args = {.callback = poll, .name = "buttons"};
+    ESP_ERROR_CHECK(esp_timer_create(&args, &timer));
+    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, 4000));   // каждые 4 мс
+}

@@ -16,3 +16,14 @@
 #define CONSOLE_NAME  "FIFENYA"   // название на экране и в Wi-Fi (до 9 символов)
 #define WIFI_SSID     CONSOLE_NAME
 #define WIFI_PASS     "12345678"
+
+// Кнопки: пин — кнопка — GND. GPIO5 оставлен под CS будущей SD-карты.
+#define PIN_BTN_UP     32
+#define PIN_BTN_DOWN   33
+#define PIN_BTN_LEFT   25
+#define PIN_BTN_RIGHT  27
+#define PIN_BTN_A      13
+#define PIN_BTN_B      14
+#define PIN_BTN_SELECT 16
+#define PIN_BTN_START  17
+#define PIN_BTN_MENU   22   // коротко — меню, 1,5 с — перезагрузка

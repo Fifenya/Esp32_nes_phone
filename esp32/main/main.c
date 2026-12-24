@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "board.h"
+#include "buttons.h"
 #include "esp_spiffs.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
@@ -102,6 +103,7 @@ void app_main(void)
     ESP_ERROR_CHECK(err);
     settings(false);
     speaker_init();
+    buttons_init();
 
     lcd_init();
     lcd_set_bgr(ui.bgr);
@@ -122,6 +124,7 @@ void app_main(void)
             dirty = true;
         }
         switch (input_command()) {
+        case CMD_REBOOT:
         case CMD_RESET: esp_restart();          // в меню «сброс» перезагружает приставку
         case CMD_MENU: ui.screen = UI_LIST; dirty = true; break;
         default: break;

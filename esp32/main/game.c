@@ -9,6 +9,7 @@
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_partition.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -153,6 +154,7 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
     int exit_hold = 0, frames = 0, drawn = 0, skipped = 0, sound_frames = 0;
     static uint8_t sound[EMU_AUDIO_SAMPLES * AUDIO_FRAMES];
     input_command();                  // команды, нажатые до запуска, не нужны
+    bool reboot = false;
     for (;;) {
         uint8_t pad = input_get();
         if ((pad & (BTN_SELECT | BTN_START)) == (BTN_SELECT | BTN_START)) {
@@ -160,6 +162,10 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
         } else exit_hold = 0;
         int cmd = input_command();
         if (cmd == CMD_MENU) break;
+        if (cmd == CMD_REBOOT) {          // сначала выйти, чтобы записать сохранение
+            reboot = true;
+            break;
+        }
         if (cmd == CMD_RESET) emu_reset();
 
         uint8_t *audio = NULL;
@@ -208,6 +214,7 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
     }
     emu_close();
     esp_partition_munmap(map);
+    if (reboot) esp_restart();
     while (input_get()) vTaskDelay(pdMS_TO_TICKS(10));
     return true;
 }

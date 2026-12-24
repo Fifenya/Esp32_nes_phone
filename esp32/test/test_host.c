@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "input.h"
+#include "keys.h"
 #include "ui.h"
 
 static void shot(const ui_t *u, const char *path)
@@ -24,8 +25,26 @@ static void shot(const ui_t *u, const char *path)
     fclose(f);
 }
 
+static void test_keys(void)
+{
+    keys_t k = {0};
+    assert(keys_step(&k, 1, 100) == KEYS_NONE && k.state == 1);     // нажатие сразу
+    keys_step(&k, 0, 105);
+    assert(k.state == 1);                                           // дребезг
+    keys_step(&k, 0, 120);
+    assert(k.state == 0);
+    assert(keys_step(&k, KEY_MENU, 200) == KEYS_NONE);
+    assert(keys_step(&k, 0, 400) == KEYS_MENU);                     // короткое нажатие
+    assert(keys_step(&k, KEY_MENU, 1000) == KEYS_NONE);
+    assert(keys_step(&k, KEY_MENU, 2499) == KEYS_NONE);
+    assert(keys_step(&k, KEY_MENU, 2500) == KEYS_REBOOT);
+    assert(keys_step(&k, KEY_MENU, 3000) == KEYS_NONE);             // один раз
+    assert(keys_step(&k, 0, 3100) == KEYS_NONE);                    // отпускание не открывает меню
+}
+
 int main(int argc, char **argv)
 {
+    test_keys();
     (void)argv;
     char n[ROM_NAME_MAX];
     assert(rom_clean_name("Game (U).nes", n) && !strcmp(n, "Game (U).nes"));
