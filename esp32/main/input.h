@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 // Порядок битов как у геймпада NES
@@ -12,4 +13,6 @@ int input_command(void);         // забрать команду (CMD_NONE, е�
 
 void input_set(uint8_t state);   // из веб-пульта
 void input_set_buttons(uint8_t state);   // физические кнопки
+void input_set_game(bool on);    // идёт игра (влияет на курки)
+bool input_in_game(void);
 uint8_t input_get(void);         // удерживаемые + нажатые с прошлого вызова

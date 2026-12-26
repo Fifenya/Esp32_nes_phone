@@ -40,6 +40,11 @@ static void test_keys(void)
     assert(keys_step(&k, KEY_MENU, 2500) == KEYS_REBOOT);
     assert(keys_step(&k, KEY_MENU, 3000) == KEYS_NONE);             // один раз
     assert(keys_step(&k, 0, 3100) == KEYS_NONE);                    // отпускание не открывает меню
+    keys_t t = {0};
+    keys_step(&t, KEY_L | KEY_R, 100);
+    assert(keys_buttons(&t, false, 100) == (BTN_LEFT | BTN_RIGHT));   // меню: страницы
+    assert(keys_buttons(&t, true, 0) == (BTN_A | BTN_B));             // игра: турбо
+    assert(keys_buttons(&t, true, KEYS_TURBO_MS) == 0);
 }
 
 int main(int argc, char **argv)

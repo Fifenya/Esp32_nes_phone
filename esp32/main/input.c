@@ -6,6 +6,10 @@ static atomic_uint held, latched, stamp_ms;
 
 static atomic_int command;
 static atomic_uint buttons;
+static atomic_bool in_game;
+
+void input_set_game(bool on) { atomic_store(&in_game, on); }
+bool input_in_game(void) { return atomic_load(&in_game); }
 
 void input_send_command(int cmd) { atomic_store(&command, cmd); }
 int input_command(void) { return atomic_exchange(&command, CMD_NONE); }

@@ -2,9 +2,13 @@
 // Логика физических кнопок без обращения к железу (проверяется на компьютере)
 #include <stdbool.h>
 #include <stdint.h>
+#include "input.h"
 
-#define KEYS_COUNT 9              // 0..7 как биты в input.h, 8 — «Меню»
+#define KEYS_COUNT 11             // 0..7 как биты в input.h, 8 — «Меню», 9 и 10 — курки
 #define KEY_MENU (1u << 8)
+#define KEY_L    (1u << 9)
+#define KEY_R    (1u << 10)
+#define KEYS_TURBO_MS 33          // половина периода турбо (около 15 нажатий в секунду)
 #define KEYS_DEBOUNCE_MS 15
 #define KEYS_REBOOT_HOLD_MS 1500
 
@@ -42,4 +46,19 @@ static inline int keys_step(keys_t *k, uint16_t raw, uint32_t now_ms)
         event = KEYS_REBOOT;
     }
     return event;
+}
+
+// Кнопки для игры или меню. Курки: в игре L — турбо B, R — турбо A;
+// в меню листают список по страницам (как «влево» и «вправо»).
+static inline uint8_t keys_buttons(const keys_t *k, bool in_game, uint32_t now_ms)
+{
+    uint8_t out = (uint8_t)k->state;
+    if (!in_game) {
+        if (k->state & KEY_L) out |= BTN_LEFT;
+        if (k->state & KEY_R) out |= BTN_RIGHT;
+    } else if ((now_ms / KEYS_TURBO_MS) % 2 == 0) {
+        if (k->state & KEY_L) out |= BTN_B;
+        if (k->state & KEY_R) out |= BTN_A;
+    }
+    return out;
 }

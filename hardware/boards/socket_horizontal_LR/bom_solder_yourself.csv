@@ -1,0 +1,20 @@
+﻿Comment,Designator,Footprint,LCSC Part #,Qty
+"дисплей 2.8"" SPI (гнездо 1x14)",J1,PinSocket_1x14_P2.54mm_Vertical,,1
+UP,SW1,SW_PUSH_6mm,,1
+DOWN,SW2,SW_PUSH_6mm,,1
+LEFT,SW3,SW_PUSH_6mm,,1
+RIGHT,SW4,SW_PUSH_6mm,,1
+A,SW5,SW_PUSH-12mm,,1
+B,SW6,SW_PUSH-12mm,,1
+SELECT,SW7,SW_PUSH_6mm,,1
+START,SW8,SW_PUSH_6mm,,1
+MENU,SW9,SW_PUSH_6mm,,1
+RESET,SW10,SW_PUSH_6mm,,1
+L (курок),SW11,SW_Tactile_SPST_Angled_PTS645Vx39-2LFS,,1
+R (курок),SW12,SW_Tactile_SPST_Angled_PTS645Vx39-2LFS,,1
+LiPo 3.7V с защитой (JST PH),J3,JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical,,1
+выключатель питания,SW13,SW_CuK_OS102011MA1QN1_SPDT_Angled,,1
+динамик 4-8 Ом (JST PH),J4,JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical,,1
+SD: CS MOSI SCK MISO,J5,PinHeader_1x04_P2.54mm_Vertical,,1
+ESP32-S3-DevKitC-1 (два гнезда 1x22),U4,ESP32-S3-DevKitC,,1
+перемычка 3V3 (снять при прошивке по USB),JP1,PinHeader_1x02_P2.54mm_Vertical,,1

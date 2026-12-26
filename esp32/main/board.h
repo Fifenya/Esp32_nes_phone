@@ -45,6 +45,8 @@
 #define PIN_BTN_SELECT 21
 #define PIN_BTN_START 47
 #define PIN_BTN_MENU  48
+#define PIN_BTN_L      3   // курки под указательные пальцы (если есть на плате)
+#define PIN_BTN_R     46
 // GPIO4 оставлен для измерения заряда аккумулятора
 
 #else
@@ -70,5 +72,7 @@
 #define PIN_BTN_SELECT 16
 #define PIN_BTN_START  17
 #define PIN_BTN_MENU   22
+#define PIN_BTN_L      -1   // свободных выводов под курки нет
+#define PIN_BTN_R      -1
 // GPIO5 оставлен под CS будущей SD-карты
 #endif
