@@ -40,3 +40,8 @@ Master System `.sms` и Game Gear `.gg`, SG-1000 `.sg`. SMS/GG: мапперы S
 
 ## Ещё не сделано
 FDS, UNIF, SD-карта, физические кнопки.
+
+## Sega Mega Drive / Genesis (только ESP32-S3 N16R8)
+Файлы `.gen` и `.md` до 4 МБ. Кнопки: A приставки — Select, B — B, C — A, Start — Start.
+Пока нет: сохранений, звука в отдельном ядре, трёх- и шестикнопочных расширений.
+На реальной плате не проверялось. Ядро — `components/gwenesis` (GPL, YM2612 некоммерческий).

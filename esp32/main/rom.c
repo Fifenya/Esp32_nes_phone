@@ -12,7 +12,7 @@ static const char *ext_of(const char *name)
 
 bool rom_supported_name(const char *name)
 {
-    static const char *ok[] = {"nes", "unf", "fds", "sms", "gg", "sg"};
+    static const char *ok[] = {"nes", "unf", "fds", "sms", "gg", "sg", "gen", "md"};
     for (size_t i = 0; i < sizeof(ok) / sizeof(ok[0]); i++)
         if (!strcasecmp(ext_of(name), ok[i])) return true;
     return false;
@@ -63,6 +63,8 @@ void rom_parse(const char *name, const uint8_t *h, size_t len, unsigned size, ro
         strcpy(r->format, "MASTER SYSTEM");
     } else if (!strcasecmp(ext, "sg")) {
         strcpy(r->format, "SG-1000");
+    } else if (!strcasecmp(ext, "gen") || !strcasecmp(ext, "md")) {
+        strcpy(r->format, "MEGA DRIVE");
     } else if (!strcasecmp(ext, "gg")) {
         strcpy(r->format, "GAME GEAR");
     } else {

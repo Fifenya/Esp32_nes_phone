@@ -13,6 +13,13 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "gen.h"
+#define HAS_GEN 1
+#else
+#define HAS_GEN 0
+#endif
 #include "input.h"
 #include "lcd.h"
 #include "speaker.h"
@@ -22,10 +29,14 @@
 #define FRAME_US 16639               // 60,1 кадра в секунду (NTSC)
 
 #define AUDIO_FRAMES 3               // отправка порциями по ~50 мс
+#define MAX_WIDTH (HAS_GEN ? 320 : 256)
 
 static uint16_t *strips[2];
 static int cur;
 static int width, height, left, top;   // окно картинки на экране
+
+static uint16_t fps_img[32 * 12];      // счётчики поверх картинки во весь экран
+static bool fps_overlay;
 
 static uint16_t *line_buf(int y) { return strips[cur] + (y % STRIP) * width; }
 
@@ -33,6 +44,8 @@ static void line_done(int y)
 {
     if (y % STRIP != STRIP - 1 && y != height - 1) return;
     int first = y - y % STRIP;
+    if (fps_overlay && first == 0)
+        for (int i = 0; i < 12; i++) memcpy(strips[cur] + i * width, fps_img + i * 32, 64);
     lcd_blit(left, top + first, width, y - first + 1, strips[cur]);
     cur ^= 1;
 }
@@ -46,6 +59,18 @@ static void draw_black(const void *ctx, canvas_t *c)
 // Счётчики в левом поле: кадры эмуляции и нарисованные кадры за секунду
 static void show_fps(int emulated, int drawn)
 {
+    if (width == SCREEN_W) {       // боковых полей нет: цифры «эмуляция/отрисовка» в углу картинки
+        static uint16_t tmp[SCREEN_W * 12];
+        canvas_t c = {.px = tmp, .y0 = 0, .h = 12};
+        char s[12];
+        gfx_fill(&c, 0, 0, 32, 12, RGB(0, 0, 0));
+        snprintf(s, sizeof(s), "%d", drawn);       // нарисованные кадры
+        gfx_label(&c, 4, 0, s, RGB(120, 120, 120), 3);
+        for (int y = 0; y < 12; y++) memcpy(fps_img + y * 32, tmp + y * SCREEN_W, 64);
+        fps_overlay = true;
+        printf("fps: emulated %d, drawn %d\n", emulated, drawn);
+        return;
+    }
     static DMA_ATTR uint16_t out[32 * 16];
     uint16_t *line = strips[cur];          // свободная полоса: 256*16 >= 320*12
     lcd_wait();
@@ -107,6 +132,32 @@ static const uint8_t *load_rom(const char *name, emu_system_t sys, size_t *size,
     return ptr;
 }
 
+#if HAS_GEN
+// Mega Drive читает картридж из внешней ОЗУ: ядро переставляет в нём байты
+static uint8_t *load_psram(const char *name, size_t *size, char *msg, size_t cap)
+{
+    char path[80];
+    struct stat st;
+    snprintf(path, sizeof(path), STORAGE "/%s", name);
+    FILE *f = stat(path, &st) == 0 ? fopen(path, "rb") : NULL;
+    if (!f) {
+        snprintf(msg, cap, "Cannot open file");
+        return NULL;
+    }
+    *size = (size_t)st.st_size;
+    uint8_t *rom = NULL;
+    if (*size <= GEN_MAX_ROM)   // с запасом до границы 64 КБ
+        rom = heap_caps_calloc(1, (*size + 0xFFFF) & ~0xFFFFu, MALLOC_CAP_SPIRAM);
+    if (!rom || fread(rom, 1, *size, f) != *size) {
+        snprintf(msg, cap, *size > GEN_MAX_ROM ? "ROM is too big" : rom ? "Read failed" : "No PSRAM");
+        free(rom);
+        rom = NULL;
+    }
+    fclose(f);
+    return rom;
+}
+#endif
+
 static void save_path(const char *name, char *out, size_t cap)
 {
     snprintf(out, cap, STORAGE "/%s.sav", name);
@@ -121,24 +172,45 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
     emu_system_t sys = ext && !strcasecmp(ext, ".sms") ? EMU_SMS
                      : ext && !strcasecmp(ext, ".gg") ? EMU_GG
                      : ext && !strcasecmp(ext, ".sg") ? EMU_SG : EMU_NES;
-    const uint8_t *rom = load_rom(name, sys, &size, &map, msg, cap);
-    if (!rom) return false;
-    if (!emu_insert(sys, rom, size, msg, cap)) {
-        esp_partition_munmap(map);
-        return false;
-    }
+    const bool gen = ext && (!strcasecmp(ext, ".gen") || !strcasecmp(ext, ".md"));
     for (int i = 0; i < 2; i++) {
-        if (!strips[i]) strips[i] = heap_caps_malloc(256 * STRIP * 2, MALLOC_CAP_DMA);
+        if (!strips[i]) strips[i] = heap_caps_malloc(MAX_WIDTH * STRIP * 2, MALLOC_CAP_DMA);
         assert(strips[i]);
     }
-
-    emu_video(&width, &height);
+    fps_overlay = false;
+#if HAS_GEN
+    uint8_t *cart = NULL;
+    if (gen) {
+        cart = load_psram(name, &size, msg, cap);
+        if (!cart) return false;
+        if (!gen_insert(cart, size, msg, cap)) {
+            free(cart);
+            return false;
+        }
+        gen_video(&width, &height);
+    }
+#else
+    if (gen) {
+        snprintf(msg, cap, "Mega Drive needs ESP32-S3");
+        return false;
+    }
+#endif
+    if (!gen) {
+        const uint8_t *rom = load_rom(name, sys, &size, &map, msg, cap);
+        if (!rom) return false;
+        if (!emu_insert(sys, rom, size, msg, cap)) {
+            esp_partition_munmap(map);
+            return false;
+        }
+        emu_video(&width, &height);
+    }
     left = (SCREEN_W - width) / 2;
     top = (SCREEN_H - height) / 2;
 
     char path[96];
     save_path(name, path, sizeof(path));
-    if (emu_has_battery()) {
+    const bool battery = !gen && emu_has_battery();   // сохранений Mega Drive пока нет
+    if (battery) {
         FILE *f = fopen(path, "rb");
         if (f) {
             if (fread(emu_sram(), 1, EMU_SRAM_SIZE, f) != EMU_SRAM_SIZE)
@@ -166,7 +238,12 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
             reboot = true;
             break;
         }
-        if (cmd == CMD_RESET) emu_reset();
+        if (cmd == CMD_RESET) {
+#if HAS_GEN
+            if (gen) gen_reset(); else
+#endif
+                emu_reset();
+        }
 
         uint8_t *audio = NULL;
         bool web = web_audio_wanted();
@@ -177,12 +254,15 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
         // Отстаём — пропускаем отрисовку, но не больше трёх кадров подряд.
         bool late = esp_timer_get_time() > next + FRAME_US;
         bool draw = skipped >= 1 && (!late || skipped >= 3);
+#if HAS_GEN
+        if (gen) gen_frame(pad, draw ? line_buf : NULL, draw ? line_done : NULL, audio);
+        else
+#endif
+            emu_frame(pad, draw ? line_buf : NULL, draw ? line_done : NULL, audio);
         if (draw) {
-            emu_frame(pad, line_buf, line_done, audio);
             drawn++;
             skipped = 0;
         } else {
-            emu_frame(pad, NULL, NULL, audio);
             skipped++;
         }
         frames++;
@@ -205,15 +285,23 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
     }
     lcd_wait();
 
-    if (emu_has_battery() && emu_sram_dirty()) {
+    if (battery && emu_sram_dirty()) {
         FILE *f = fopen(path, "wb");
         if (f) {
             fwrite(emu_sram(), 1, EMU_SRAM_SIZE, f);
             fclose(f);
         }
     }
-    emu_close();
-    esp_partition_munmap(map);
+#if HAS_GEN
+    if (gen) {
+        gen_close();
+        free(cart);
+    } else
+#endif
+    {
+        emu_close();
+        esp_partition_munmap(map);
+    }
     if (reboot) esp_restart();
     while (input_get()) vTaskDelay(pdMS_TO_TICKS(10));
     return true;

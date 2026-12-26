@@ -68,6 +68,7 @@ int main(int argc, char **argv)
     h[7] = 0x08; h[8] = 1;
     rom_parse("a.nes", h, 16, 40976, &r);
     assert(r.mapper == 260 && !strcmp(r.format, "NES 2.0"));
+    assert(rom_supported_name("Sonic.GEN") && rom_supported_name("x.md"));
     rom_parse("a.nes", h, 3, 3, &r);
     assert(r.mapper == -1);
 
