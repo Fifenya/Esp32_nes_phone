@@ -47,7 +47,7 @@ int main(void)
     char msg[64];
     uint8_t *copy = malloc(sizeof(rom));
     memcpy(copy, rom, sizeof(rom));
-    assert(gen_insert(copy, sizeof(rom), msg, sizeof(msg)));
+    assert(gen_insert(copy, sizeof(rom), false, msg, sizeof(msg)));
     uint8_t audio[EMU_AUDIO_SAMPLES];
     for (int i = 0; i < 10; i++) gen_frame(0, line, NULL, audio);
     printf("pixel %04X audio %d\n", frame[100][160], audio[10]);
@@ -57,8 +57,17 @@ int main(void)
     gen_frame(0x3F, NULL, NULL, NULL);
     gen_close();
     free(copy);
+    // ESP32 без PSRAM: пары байтов переставлены заранее, картридж только для чтения
+    uint8_t *flash = malloc(sizeof(rom));
+    for (size_t i = 0; i < sizeof(rom); i++) flash[i] = rom[i ^ 1];
+    memset(frame, 0, sizeof(frame));
+    assert(gen_insert(flash, sizeof(rom), true, msg, sizeof(msg)));
+    for (int i = 0; i < 10; i++) gen_frame(0, line, NULL, audio);
+    assert(frame[100][160] == 0x0007);
+    gen_close();
+    free(flash);
     memset(rom + 0x100, 0, 16);
-    assert(!gen_insert(rom, sizeof(rom), msg, sizeof(msg)));
+    assert(!gen_insert(rom, sizeof(rom), false, msg, sizeof(msg)));
     puts("OK");
     return 0;
 }

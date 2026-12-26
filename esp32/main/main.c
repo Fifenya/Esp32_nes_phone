@@ -5,14 +5,17 @@
 #include <sys/stat.h>
 #include "board.h"
 #include "buttons.h"
+#include "esp_attr.h"
 #include "esp_spiffs.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "game.h"
+#include "gen.h"
 #include "input.h"
 #include "lcd.h"
 #include "nvs_flash.h"
+#include "sdkconfig.h"
 #include "speaker.h"
 #include "ui.h"
 #include "web.h"
@@ -79,16 +82,38 @@ static void load_info(void)
     rom_parse(ui.games[ui.cursor], head, len, (unsigned)st.st_size, &ui.info);
 }
 
+#if !CONFIG_IDF_TARGET_ESP32S3
+// Без PSRAM память под Mega Drive свободна только сразу после включения: запоминаем игру,
+// перезагружаемся, занимаем память до запуска Wi-Fi. После выхода из игры — снова перезагрузка.
+#define BOOT_MAGIC 0x4D445247u
+static RTC_NOINIT_ATTR uint32_t boot_magic;
+static RTC_NOINIT_ATTR char boot_game[ROM_NAME_MAX];
+#endif
+
+static void run_game(const char *name, bool *ran)
+{
+    input_set_game(true);
+    *ran = game_run(name, ui.speaker, ui.message, sizeof(ui.message));
+    input_set_game(false);
+}
+
 static void open_game(void)
 {
     load_info();
     ui.message[0] = 0;
     const char *f = ui.info.format;
+    bool ran = false;
+#if !CONFIG_IDF_TARGET_ESP32S3
+    if (!strcmp(f, "MEGA DRIVE")) {
+        strlcpy(boot_game, ui.games[ui.cursor], sizeof(boot_game));
+        boot_magic = BOOT_MAGIC;
+        lcd_render(draw_boot, "RESTARTING...");
+        esp_restart();
+    }
+#endif
     if (!strncmp(f, "INES", 4) || !strncmp(f, "NES", 3) ||
-        !strcmp(f, "MASTER SYSTEM") || !strcmp(f, "SG-1000") || !strcmp(f, "GAME GEAR")) {
-        input_set_game(true);
-        bool ran = game_run(ui.games[ui.cursor], ui.speaker, ui.message, sizeof(ui.message));
-        input_set_game(false);
+        !strcmp(f, "MASTER SYSTEM") || !strcmp(f, "SG-1000") || !strcmp(f, "GAME GEAR") || !strcmp(f, "MEGA DRIVE")) {
+        run_game(ui.games[ui.cursor], &ran);
         if (ran) return;
     } else {
         snprintf(ui.message, sizeof(ui.message), "This format is not supported yet");
@@ -105,6 +130,14 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(err);
     settings(false);
+    bool boot_md = false;
+#if !CONFIG_IDF_TARGET_ESP32S3
+    // метку стираем сразу: если что-то пойдёт не так, следующий запуск — обычное меню
+    boot_md = esp_reset_reason() == ESP_RST_SW && boot_magic == BOOT_MAGIC;
+    boot_magic = 0;
+    boot_game[sizeof(boot_game) - 1] = 0;
+    const bool reserved = boot_md && gen_reserve();
+#endif
     speaker_init();
     buttons_init();
 
@@ -117,6 +150,27 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(esp_vfs_spiffs_register(&fs));
     web_start();
+#if !CONFIG_IDF_TARGET_ESP32S3
+    if (boot_md) {
+        scan_games();
+        for (int i = 0; i < ui.count; i++)
+            if (!strcmp(ui.games[i], boot_game)) ui.cursor = i;
+        ui_clamp(&ui);
+        bool ran = false;
+        snprintf(ui.message, sizeof(ui.message), "Not enough memory");
+        if (reserved && ui.count && !strcmp(ui.games[ui.cursor], boot_game)) {
+            ui.message[0] = 0;
+            run_game(boot_game, &ran);
+        }
+        if (ran) esp_restart();      // вернуть память меню
+        gen_close();
+        if (ui.count) {
+            load_info();
+            ui.screen = UI_INFO;
+        }
+    }
+#endif
+    (void)boot_md;
 
     uint8_t prev = 0;
     int repeat = 0;

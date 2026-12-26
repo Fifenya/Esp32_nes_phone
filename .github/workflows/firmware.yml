@@ -24,7 +24,7 @@ jobs:
           esp_idf_version: v5.3.2
           target: ${{ matrix.target }}
           path: esp32
-          command: idf.py build && cd build && esptool.py --chip ${{ matrix.target }} merge_bin -o ${{ matrix.name }}_full.bin @flash_args
+          command: idf.py build && idf.py size && cd build && esptool.py --chip ${{ matrix.target }} merge_bin -o ${{ matrix.name }}_full.bin @flash_args
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}

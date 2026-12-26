@@ -1,6 +1,7 @@
 #include "game.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -14,12 +15,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
-#if CONFIG_IDF_TARGET_ESP32S3
 #include "gen.h"
-#define HAS_GEN 1
-#else
-#define HAS_GEN 0
-#endif
 #include "input.h"
 #include "lcd.h"
 #include "speaker.h"
@@ -29,7 +25,11 @@
 #define FRAME_US 16639               // 60,1 кадра в секунду (NTSC)
 
 #define AUDIO_FRAMES 3               // отправка порциями по ~50 мс
-#define MAX_WIDTH (HAS_GEN ? 320 : 256)
+#if CONFIG_IDF_TARGET_ESP32S3
+#define GEN_IN_PSRAM 1               // картридж Mega Drive в PSRAM
+#else
+#define GEN_IN_PSRAM 0               // картридж во флеш-памяти, после игры перезагрузка
+#endif
 
 static uint16_t *strips[2];
 static int cur;
@@ -88,7 +88,7 @@ static void show_fps(int emulated, int drawn)
 }
 
 // Копирует файл в раздел romrun и отображает его в память
-static const uint8_t *load_rom(const char *name, emu_system_t sys, size_t *size, esp_partition_mmap_handle_t *map,
+static const uint8_t *load_rom(const char *name, emu_system_t sys, bool gen, size_t *size, esp_partition_mmap_handle_t *map,
                                char *msg, size_t cap)
 {
     char path[80];
@@ -105,7 +105,7 @@ static const uint8_t *load_rom(const char *name, emu_system_t sys, size_t *size,
     }
     *size = (size_t)st.st_size;
     size_t n = fread(buf, 1, 16, f);
-    if (n != 16 || !emu_check(sys, buf, *size, msg, cap)) {
+    if (n != 16 || (!gen && !emu_check(sys, buf, *size, msg, cap))) {
         if (n != 16) snprintf(msg, cap, "File too short");
         fclose(f);
         return NULL;
@@ -120,7 +120,16 @@ static const uint8_t *load_rom(const char *name, emu_system_t sys, size_t *size,
     bool ok = esp_partition_erase_range(part, 0, (*size + 4095) & ~4095u) == ESP_OK;
     while (ok && done < *size) {
         n = fread(buf, 1, sizeof(buf), f);
-        ok = n && esp_partition_write(part, done, buf, n) == ESP_OK;
+        size_t len = n;
+        if (gen) {                   // ядру Mega Drive нужны переставленные пары байтов
+            if (len & 1) buf[len++] = 0;
+            for (size_t i = 0; i < len; i += 2) {
+                uint8_t t = buf[i];
+                buf[i] = buf[i + 1];
+                buf[i + 1] = t;
+            }
+        }
+        ok = n && esp_partition_write(part, done, buf, len) == ESP_OK;
         done += n;
     }
     fclose(f);
@@ -132,7 +141,7 @@ static const uint8_t *load_rom(const char *name, emu_system_t sys, size_t *size,
     return ptr;
 }
 
-#if HAS_GEN
+#if GEN_IN_PSRAM
 // Mega Drive читает картридж из внешней ОЗУ: ядро переставляет в нём байты
 static uint8_t *load_psram(const char *name, size_t *size, char *msg, size_t cap)
 {
@@ -174,35 +183,35 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
                      : ext && !strcasecmp(ext, ".sg") ? EMU_SG : EMU_NES;
     const bool gen = ext && (!strcasecmp(ext, ".gen") || !strcasecmp(ext, ".md"));
     for (int i = 0; i < 2; i++) {
-        if (!strips[i]) strips[i] = heap_caps_malloc(MAX_WIDTH * STRIP * 2, MALLOC_CAP_DMA);
+        const int w = GEN_IN_PSRAM || gen ? 320 : 256;
+        if (!strips[i]) strips[i] = heap_caps_malloc(w * STRIP * 2, MALLOC_CAP_DMA);
         assert(strips[i]);
     }
     fps_overlay = false;
-#if HAS_GEN
-    uint8_t *cart = NULL;
+    uint8_t *cart = NULL;            // только для картриджа в PSRAM
+    bool mapped = false;
+#if GEN_IN_PSRAM
     if (gen) {
         cart = load_psram(name, &size, msg, cap);
         if (!cart) return false;
-        if (!gen_insert(cart, size, msg, cap)) {
+        if (!gen_insert(cart, size, false, msg, cap)) {
             free(cart);
             return false;
         }
         gen_video(&width, &height);
     }
-#else
-    if (gen) {
-        snprintf(msg, cap, "Mega Drive needs ESP32-S3");
-        return false;
-    }
 #endif
-    if (!gen) {
-        const uint8_t *rom = load_rom(name, sys, &size, &map, msg, cap);
+    if (!gen || !GEN_IN_PSRAM) {
+        const uint8_t *rom = load_rom(name, sys, gen, &size, &map, msg, cap);
         if (!rom) return false;
-        if (!emu_insert(sys, rom, size, msg, cap)) {
+        mapped = true;
+        if (gen ? !gen_insert((uint8_t *)rom, size, true, msg, cap)
+                : !emu_insert(sys, rom, size, msg, cap)) {
             esp_partition_munmap(map);
             return false;
         }
-        emu_video(&width, &height);
+        if (gen) gen_video(&width, &height);
+        else emu_video(&width, &height);
     }
     left = (SCREEN_W - width) / 2;
     top = (SCREEN_H - height) / 2;
@@ -239,10 +248,8 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
             break;
         }
         if (cmd == CMD_RESET) {
-#if HAS_GEN
-            if (gen) gen_reset(); else
-#endif
-                emu_reset();
+            if (gen) gen_reset();
+            else emu_reset();
         }
 
         uint8_t *audio = NULL;
@@ -254,10 +261,8 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
         // Отстаём — пропускаем отрисовку, но не больше трёх кадров подряд.
         bool late = esp_timer_get_time() > next + FRAME_US;
         bool draw = skipped >= 1 && (!late || skipped >= 3);
-#if HAS_GEN
         if (gen) gen_frame(pad, draw ? line_buf : NULL, draw ? line_done : NULL, audio);
         else
-#endif
             emu_frame(pad, draw ? line_buf : NULL, draw ? line_done : NULL, audio);
         if (draw) {
             drawn++;
@@ -292,16 +297,10 @@ bool game_run(const char *name, bool speaker, char *msg, size_t cap)
             fclose(f);
         }
     }
-#if HAS_GEN
-    if (gen) {
-        gen_close();
-        free(cart);
-    } else
-#endif
-    {
-        emu_close();
-        esp_partition_munmap(map);
-    }
+    if (gen) gen_close();
+    else emu_close();
+    free(cart);
+    if (mapped) esp_partition_munmap(map);
     if (reboot) esp_restart();
     while (input_get()) vTaskDelay(pdMS_TO_TICKS(10));
     return true;

@@ -65,6 +65,7 @@ void bus_log(const char *subs, const char *fmt, ...) {
 unsigned char *M68K_RAM=(void *)(uint32_t)(0); // 68K RAM 
 #else
 
+int gwenesis_rom_swapped;  // FIFENYA: ROM уже переставлен (лежит во флеш-памяти)
 unsigned char *ROM_DATA; // 68K Main Program (uncompressed)
 unsigned char *M68K_RAM;                 // 68K RAM (FIFENYA: выделяет gen.c)
 #endif
@@ -142,7 +143,7 @@ void load_cartridge(unsigned char *buffer, size_t size)
 
     #ifdef ROM_SWAP
     bus_log(__FUNCTION__,"--ROM swap mode--");
-    for (int i=0; i < size;i+=2 )
+    for (int i=0; !gwenesis_rom_swapped && i < size;i+=2 )
     {   
         char z = ROM_DATA[i];
         ROM_DATA[i]=ROM_DATA[i+1];

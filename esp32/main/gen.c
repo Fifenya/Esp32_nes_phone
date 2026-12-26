@@ -37,27 +37,40 @@ extern unsigned short gwenesis_vdp_status;
 extern unsigned short CRAM565[];
 extern int screen_width, screen_height;
 extern int hint_pending;
+extern int gwenesis_rom_swapped;
 
 #define LINE_PAD 32
 static uint8_t pixels[320 + 2 * LINE_PAD];   // одна строка картинки (номера цветов)
 static uint8_t buttons_down;
 
-bool gen_insert(uint8_t *rom, size_t size, char *msg, size_t cap)
+bool gen_reserve(void)
 {
-    if (size < 0x200 || size > GEN_MAX_ROM || memcmp(rom + 0x100, "SEGA", 4)) {
-        // часть игр пишет " SEGA" со сдвигом
-        if (size < 0x200 || size > GEN_MAX_ROM || memcmp(rom + 0x101, "SEGA", 4)) {
-            snprintf(msg, cap, "Not a Mega Drive ROM");
-            return false;
-        }
-    }
     if (!M68K_RAM) M68K_RAM = mem(MAX_RAM_SIZE);
     if (!VRAM) VRAM = mem(VRAM_MAX_SIZE);
-    if (!M68K_RAM || !VRAM) {
-        gen_close();
+    if (M68K_RAM && VRAM) return true;
+    gen_close();
+    return false;
+}
+
+// часть игр пишет " SEGA" со сдвигом
+static bool has_sega(const uint8_t *rom, bool swapped)
+{
+    char head[5];
+    for (int i = 0; i < 5; i++) head[i] = rom[(0x100 + i) ^ swapped];
+    return !memcmp(head, "SEGA", 4) || !memcmp(head + 1, "SEGA", 4);
+}
+
+bool gen_insert(uint8_t *rom, size_t size, bool swapped, char *msg, size_t cap)
+{
+    if (size < 0x200 || size > GEN_MAX_ROM || !has_sega(rom, swapped)) {
+        snprintf(msg, cap, "Not a Mega Drive ROM");
+        return false;
+    }
+    if (!gen_reserve()) {
         snprintf(msg, cap, "Not enough memory");
         return false;
     }
+    gwenesis_rom_swapped = swapped;
     memset(VRAM, 0, VRAM_MAX_SIZE);
     buttons_down = 0;
     load_cartridge(rom, size);
