@@ -88,6 +88,8 @@ static void load_info(void)
 #define BOOT_MAGIC 0x4D445247u
 static RTC_NOINIT_ATTR uint32_t boot_magic;
 static RTC_NOINIT_ATTR char boot_game[ROM_NAME_MAX];
+// на каком шаге был запуск: если чип упал, меню покажет это число
+#define BOOT_RUN 0x4D445200u      // +1 запуск Wi-Fi, +2 игра
 #endif
 
 static void run_game(const char *name, bool *ran)
@@ -133,8 +135,13 @@ void app_main(void)
     bool boot_md = false;
 #if !CONFIG_IDF_TARGET_ESP32S3
     // метку стираем сразу: если что-то пойдёт не так, следующий запуск — обычное меню
-    boot_md = esp_reset_reason() == ESP_RST_SW && boot_magic == BOOT_MAGIC;
-    boot_magic = 0;
+    const esp_reset_reason_t why = esp_reset_reason();
+    boot_md = why == ESP_RST_SW && boot_magic == BOOT_MAGIC;
+    // упали в прошлый раз (не обычная перезагрузка и не включение питания)
+    int failed = 0;
+    if (why != ESP_RST_SW && why != ESP_RST_POWERON && boot_magic > BOOT_RUN && boot_magic <= BOOT_RUN + 2)
+        failed = boot_magic - BOOT_RUN;
+    boot_magic = boot_md ? BOOT_RUN + 1 : 0;
     boot_game[sizeof(boot_game) - 1] = 0;
     const bool reserved = boot_md && gen_reserve();
 #endif
@@ -151,18 +158,21 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_vfs_spiffs_register(&fs));
     web_start();
 #if !CONFIG_IDF_TARGET_ESP32S3
-    if (boot_md) {
+    if (boot_md || failed) {
+        boot_magic = boot_md ? BOOT_RUN + 2 : 0;
         scan_games();
         for (int i = 0; i < ui.count; i++)
             if (!strcmp(ui.games[i], boot_game)) ui.cursor = i;
         ui_clamp(&ui);
         bool ran = false;
-        snprintf(ui.message, sizeof(ui.message), "Not enough memory");
+        if (failed) snprintf(ui.message, sizeof(ui.message), "Mega Drive crashed, step %d", failed);
+        else snprintf(ui.message, sizeof(ui.message), "Not enough memory");
         if (reserved && ui.count && !strcmp(ui.games[ui.cursor], boot_game)) {
             ui.message[0] = 0;
             run_game(boot_game, &ran);
         }
         if (ran) esp_restart();      // вернуть память меню
+        boot_magic = 0;
         gen_close();
         if (ui.count) {
             load_info();

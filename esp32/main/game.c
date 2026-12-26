@@ -21,7 +21,11 @@
 #include "speaker.h"
 #include "web.h"
 
+#if CONFIG_IDF_TARGET_ESP32S3
 #define STRIP 16
+#else
+#define STRIP 8                      // меньше строк за раз — экономия памяти
+#endif
 #define FRAME_US 16639               // 60,1 кадра в секунду (NTSC)
 
 #define AUDIO_FRAMES 3               // отправка порциями по ~50 мс
@@ -44,8 +48,9 @@ static void line_done(int y)
 {
     if (y % STRIP != STRIP - 1 && y != height - 1) return;
     int first = y - y % STRIP;
-    if (fps_overlay && first == 0)
-        for (int i = 0; i < 12; i++) memcpy(strips[cur] + i * width, fps_img + i * 32, 64);
+    if (fps_overlay)
+        for (int i = first; i < 12 && i <= y; i++)
+            memcpy(strips[cur] + (i - first) * width, fps_img + i * 32, 64);
     lcd_blit(left, top + first, width, y - first + 1, strips[cur]);
     cur ^= 1;
 }
@@ -59,8 +64,8 @@ static void draw_black(const void *ctx, canvas_t *c)
 // Счётчики в левом поле: кадры эмуляции и нарисованные кадры за секунду
 static void show_fps(int emulated, int drawn)
 {
+    static uint16_t tmp[SCREEN_W * 12];   // здесь рисуются цифры
     if (width == SCREEN_W) {       // боковых полей нет: цифры «эмуляция/отрисовка» в углу картинки
-        static uint16_t tmp[SCREEN_W * 12];
         canvas_t c = {.px = tmp, .y0 = 0, .h = 12};
         char s[12];
         gfx_fill(&c, 0, 0, 32, 12, RGB(0, 0, 0));
@@ -72,16 +77,15 @@ static void show_fps(int emulated, int drawn)
         return;
     }
     static DMA_ATTR uint16_t out[32 * 16];
-    uint16_t *line = strips[cur];          // свободная полоса: 256*16 >= 320*12
     lcd_wait();
     for (int i = 0; i < 2; i++) {
-        canvas_t c = {.px = line, .y0 = 0, .h = 12};
+        canvas_t c = {.px = tmp, .y0 = 0, .h = 12};
         char s[12];
         snprintf(s, sizeof(s), "%d", i ? drawn : emulated);
         gfx_fill(&c, 0, 0, 32, 12, RGB(0, 0, 0));
         gfx_label(&c, 4, 0, s, RGB(120, 120, 120), 3);
         memset(out, 0, sizeof(out));
-        for (int y = 0; y < 12; y++) memcpy(out + y * 32, line + y * SCREEN_W, 64);
+        for (int y = 0; y < 12; y++) memcpy(out + y * 32, tmp + y * SCREEN_W, 64);
         lcd_blit(0, i * 16, 32, 16, out);
         lcd_wait();
     }
